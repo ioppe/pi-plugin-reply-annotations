@@ -1,0 +1,5 @@
+# `pi-plugin publish` writes the package and its submission here.
+dist/
+
+node_modules/
+.DS_Store

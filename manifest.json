@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "ioppe.reply-annotations",
+  "name": "Reply Annotations",
+  "version": "0.1.0",
+  "description": "Quote any passage of a message and answer it as a 引用 chip in the composer.",
+  "i18n": {
+    "en": {
+      "name": "Reply Annotations",
+      "description": "Quote any passage of a message and answer it as a 引用 chip in the composer.",
+      "safetyNotes": "Runs only in the chat window with the renderer.extension permission: it watches your text selection and writes 引用 chips into the composer draft. No file, network or agent access, and nothing is sent until you press Send."
+    },
+    "zh-CN": {
+      "name": "引用回复",
+      "description": "选中对话里的任意一段，写下回复，作为「引用」chip 放进输入框。",
+      "safetyNotes": "仅在聊天窗口内运行（renderer.extension）：只观察你的文字选中并把「引用」chip 写进输入框草稿；不读文件、不联网、不调用智能体，也不会自动发送。"
+    }
+  },
+  "author": {
+    "name": "ioppe",
+    "url": "https://github.com/ioppe"
+  },
+  "repository": "https://github.com/ioppe/pi-plugin-reply-annotations",
+  "homepage": "https://github.com/ioppe/pi-plugin-reply-annotations#readme",
+  "main": "main.js",
+  "renderer": "renderer/index.mjs",
+  "rendererActions": ["composer.readDraft", "composer.replaceDraft"],
+  "permissions": ["renderer.extension"],
+  "engines": {
+    "piDesktop": ">=0.1.0"
+  },
+  "activationEvents": ["onStartup"]
+}
