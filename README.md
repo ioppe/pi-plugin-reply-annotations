@@ -34,7 +34,7 @@ Each chip's replace-with text is the quoted passage followed by your answer:
 the passage you selected
 second line
 
-▍ what you think about it
+what you think about it
 
 what you type in the composer
 ```
@@ -49,9 +49,10 @@ is". With no chip yet, it goes at the end of the draft.
 
 A user message in this host is rendered as **plain text** — no Markdown — so
 `> quote` and `**bold**` would appear literally. The structure is therefore
-drawn with characters: the quoted passage stands as it was selected, and the
-answer under it opens with one `▍` (its continuation lines two spaces in), split
-from the quote by a blank line. Hard line
+drawn with blank lines only: the quoted passage stands as it was selected, then
+one blank line, then the answer. A zero-width character in front of the answer
+marks the boundary, so a passage that contains blank lines of its own still reads
+back exactly when the chip is edited. Hard line
 breaks from the passage stay, and long lines wrap to the bubble width.
 
 So the prompt the model receives contains every quote and every answer in

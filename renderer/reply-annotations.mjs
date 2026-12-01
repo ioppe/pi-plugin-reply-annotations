@@ -46,30 +46,29 @@ export function quoteLines(excerpt) {
  * the user wrote. The chip shows only its label, so this is where the text
  * actually travels to the model.
  */
-/** The rail that opens the answer, so it never reads as part of the quote. */
+/** The rail an older build drew; read back so those chips still edit. */
 export const QUOTE_RAIL = "▍";
 
 /** The label an older build put in front of the answer; stripped when reading. */
 const LEGACY_ANSWER_LABELS = ["我的回复：", "**我的回复：**"];
 
-/** The answer block: one rail on its first line, continuation two spaces in. */
-function railedAnswer(text) {
-  return String(text)
-    .split("\n")
-    .map((line, index) => {
-      if (index === 0) return line === "" ? QUOTE_RAIL : `${QUOTE_RAIL} ${line}`;
-      return line === "" ? QUOTE_RAIL : `  ${line}`;
-    })
-    .join("\n");
-}
+/** The blank line between the quoted passage and the answer. */
+const BLOCK_GAP = "\n\n";
 
 /**
- * One chip's text.
+ * A zero-width marker in front of the answer. Nothing visible, but it tells the
+ * two halves apart when a chip is edited: the blank line alone cannot, because a
+ * quoted passage may itself contain one.
+ */
+const ANSWER_MARK = "\u200B";
+
+/**
+ * One chip's text: the quoted passage exactly as it was selected, a blank line,
+ * then the answer. No symbols in front of either half.
  *
  * A user message is rendered as plain text in this host — no Markdown at all —
- * so the structure has to be drawn with characters. The quoted passage stands as
- * it was selected; the answer under it opens with a `▍` rail, and the two are
- * split by a blank line.
+ * so the blank line is the only separator available, and it is also what
+ * `splitReplySend` uses to tell the two halves apart when a chip is edited.
  *
  * The text ends with two newlines: the gap between this chip and whatever the
  * user types after it. A host that trims the prompt drops them when the chip is
@@ -78,9 +77,11 @@ function railedAnswer(text) {
 export function replySendText(item) {
   const quote = clampExcerpt(item?.excerpt);
   const comment = String(item?.comment ?? "").trim();
-  if (!quote) return comment ? `${railedAnswer(comment)}\n\n` : "";
-  if (!comment) return `${quote}\n\n`;
-  return `${quote}\n\n${railedAnswer(comment)}\n\n`;
+  if (!quote) return comment ? `${ANSWER_MARK}${comment}${BLOCK_GAP}` : "";
+  // The marker goes in even with no answer, so a passage that has its own blank
+  // lines still reads back whole.
+  if (!comment) return `${quote}${BLOCK_GAP}${ANSWER_MARK}${BLOCK_GAP}`;
+  return `${quote}${BLOCK_GAP}${ANSWER_MARK}${comment}${BLOCK_GAP}`;
 }
 
 /** Labels and rails an older build may have written, still read back. */
@@ -206,39 +207,75 @@ export function draftChips(snapshot, pluginId) {
 
 /**
  * A chip's `send` text taken apart again: the quoted passage, and the answer the
- * user wrote under it. The two are what the edit dialog is seeded with, so this
- * has to invert `replySendText` — including the shapes older builds wrote.
+ * user wrote under it. The two are what the edit dialog is seeded with.
+ *
+ * The current shape is `quote` + blank line + `answer`. Anything older — a
+ * `▍` rail, a `> ` blockquote, a `我的回复：` label — is still understood, so a
+ * chip written by an earlier build keeps editing correctly.
  */
 export function splitReplySend(send) {
   const lines = String(send ?? "").replace(/\r\n?/g, "\n").split("\n");
   const isRail = (line) => line === QUOTE_RAIL || line.startsWith(`${QUOTE_RAIL} `);
-  const answerAt = lines.findIndex(isRail);
+  const isQuoteMark = (line) => line.trim() === ">" || line.startsWith("> ");
+  const isLabel = (line) => QUOTE_LABELS.includes(line.trim());
 
-  const quoteLines = answerAt >= 0 ? lines.slice(0, answerAt) : lines;
+  if (lines.some((line) => isRail(line) || isQuoteMark(line) || isLabel(line))) {
+    return legacySplit(lines, { isRail, isQuoteMark, isLabel });
+  }
+
+  // The answer starts at the marked line; without the mark, at the first blank
+  // line (a chip that was placed with no answer at all).
+  const markedAt = lines.findIndex((line) => line.startsWith(ANSWER_MARK));
+  if (markedAt >= 0) {
+    const excerpt = lines.slice(0, markedAt).join("\n").replace(/\n+$/, "").trim();
+    const comment = [lines[markedAt].slice(ANSWER_MARK.length), ...lines.slice(markedAt + 1)]
+      .join("\n")
+      .trim();
+    return { excerpt, comment };
+  }
+  const blankAt = lines.findIndex((line, index) => index > 0 && line.trim() === "");
+  if (blankAt < 0) return { excerpt: lines.join("\n").trim(), comment: "" };
+  return {
+    excerpt: lines.slice(0, blankAt).join("\n").trim(),
+    comment: lines.slice(blankAt).join("\n").replace(/^\n+/, "").trim(),
+  };
+}
+
+/** The shapes earlier builds wrote, split on their own markers. */
+function legacySplit(lines, { isRail, isQuoteMark, isLabel }) {
   const quoted = [];
-  for (let line of quoteLines) {
-    if (line === QUOTE_RAIL) continue;
-    if (QUOTE_LABELS.includes(line.trim())) continue;
-    if (line.startsWith("  ")) line = line.slice(2);
-    if (line.trim() === ">") line = "";
-    else if (line.startsWith("> ")) line = line.slice(2);
-    quoted.push(line);
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (isLabel(line)) {
+      index += 1;
+      continue;
+    }
+    if (isRail(line)) {
+      quoted.push(line === QUOTE_RAIL ? "" : line.slice(QUOTE_RAIL.length + 1));
+    } else if (line.startsWith("  ")) {
+      quoted.push(line.slice(2));
+    } else if (line.trim() === ">") {
+      quoted.push("");
+    } else if (isQuoteMark(line)) {
+      quoted.push(line.slice(2));
+    } else {
+      break;
+    }
+    index += 1;
   }
-  while (quoted.length > 0 && quoted.at(-1).trim() === "") quoted.pop();
-  while (quoted.length > 0 && quoted[0].trim() === "") quoted.shift();
 
-  if (answerAt < 0) return { excerpt: quoted.join("\n"), comment: "" };
-  const rest = lines.slice(answerAt);
-  rest[0] = rest[0] === QUOTE_RAIL ? "" : rest[0].slice(QUOTE_RAIL.length + 1);
-  for (let i = 1; i < rest.length; i += 1) {
-    if (rest[i] === QUOTE_RAIL) rest[i] = "";
-    else if (rest[i].startsWith("  ")) rest[i] = rest[i].slice(2);
-  }
+  const rest = lines.slice(index);
   while (rest.length > 0 && rest[0].trim() === "") rest.shift();
+  if (rest.length > 0) {
+    if (rest[0].startsWith(`${QUOTE_RAIL} `)) rest[0] = rest[0].slice(QUOTE_RAIL.length + 1);
+    else if (rest[0] === QUOTE_RAIL) rest.shift();
+  }
   if (rest.length > 0) {
     const first = rest[0].trimStart();
     const label = LEGACY_ANSWER_LABELS.find((candidate) => first.startsWith(candidate));
     if (label) rest[0] = rest[0].slice(rest[0].indexOf(label) + label.length).trimStart();
   }
-  return { excerpt: quoted.join("\n"), comment: rest.join("\n").trim() };
+  while (rest.length > 0 && rest[0].trim() === "") rest.shift();
+  return { excerpt: quoted.join("\n").trim(), comment: rest.join("\n").trim() };
 }
