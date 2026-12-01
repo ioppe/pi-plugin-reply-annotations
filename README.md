@@ -31,8 +31,8 @@ Send.
 Each chip's replace-with text is the quoted passage followed by your answer:
 
 ```text
-the passage you selected
-second line
+▍ the passage you selected
+  second line
 
 what you think about it
 
@@ -49,10 +49,11 @@ is". With no chip yet, it goes at the end of the draft.
 
 A user message in this host is rendered as **plain text** — no Markdown — so
 `> quote` and `**bold**` would appear literally. The structure is therefore
-drawn with blank lines only: the quoted passage stands as it was selected, then
-one blank line, then the answer. A zero-width character in front of the answer
-marks the boundary, so a passage that contains blank lines of its own still reads
-back exactly when the chip is edited. Hard line
+drawn with one character: the quoted passage opens with a `▍` rail (its
+continuation lines two spaces in, a blank line inside the passage keeping the
+rail), then one blank line, then the answer as plain text. The rail is what makes
+the first half read as a quotation, and it is also the boundary
+`splitReplySend` uses. Hard line
 breaks from the passage stay, and long lines wrap to the bubble width.
 
 So the prompt the model receives contains every quote and every answer in
