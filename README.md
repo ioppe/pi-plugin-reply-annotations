@@ -35,7 +35,12 @@ Each chip's replace-with text is the quoted passage followed by your answer:
   second line
 
 ▍ what you think about it
+
+what you type in the composer
 ```
+
+The chip's text ends with a blank line, so whatever you type after it in the
+composer starts a paragraph of its own instead of continuing the answer's line.
 
 A user message in this host is rendered as **plain text** — no Markdown — so
 `> quote` and `**bold**` would appear literally. The structure is therefore

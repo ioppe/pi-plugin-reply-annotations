@@ -74,9 +74,13 @@ function railed(text) {
 export function replySendText(item) {
   const quote = clampExcerpt(item?.excerpt);
   const comment = String(item?.comment ?? "").trim();
-  if (!quote) return comment ? railed(comment) : "";
-  if (!comment) return railed(quote);
-  return `${railed(quote)}\n\n${railed(comment)}`;
+  if (!quote) return comment ? `${railed(comment)}\n\n` : "";
+  if (!comment) return `${railed(quote)}\n\n`;
+  // The two trailing newlines are the gap between this chip and whatever the
+  // user types after it in the composer: without them the next word lands on
+  // the answer's own line. A host that trims the prompt drops them when the
+  // chip is last, which is exactly right.
+  return `${railed(quote)}\n\n${railed(comment)}\n\n`;
 }
 
 /** Labels and rails an older build may have written, still read back. */
