@@ -46,14 +46,14 @@ export function quoteLines(excerpt) {
  * the user wrote. The chip shows only its label, so this is where the text
  * actually travels to the model.
  */
-/** The rail that opens each block: the quote, then the answer. */
+/** The rail that opens the answer, so it never reads as part of the quote. */
 export const QUOTE_RAIL = "▍";
 
 /** The label an older build put in front of the answer; stripped when reading. */
 const LEGACY_ANSWER_LABELS = ["我的回复：", "**我的回复：**"];
 
-/** One block, opened by the rail and continued two spaces in. */
-function railed(text) {
+/** The answer block: one rail on its first line, continuation two spaces in. */
+function railedAnswer(text) {
   return String(text)
     .split("\n")
     .map((line, index) => {
@@ -67,20 +67,20 @@ function railed(text) {
  * One chip's text.
  *
  * A user message is rendered as plain text in this host — no Markdown at all —
- * so the structure has to be drawn with characters. Each half is its own block
- * opened by one `▍` and continued two spaces in, and the two blocks are split by
- * a blank line: the quote first, then the answer, which opens with the rail too.
+ * so the structure has to be drawn with characters. The quoted passage stands as
+ * it was selected; the answer under it opens with a `▍` rail, and the two are
+ * split by a blank line.
+ *
+ * The text ends with two newlines: the gap between this chip and whatever the
+ * user types after it. A host that trims the prompt drops them when the chip is
+ * last, which is exactly right.
  */
 export function replySendText(item) {
   const quote = clampExcerpt(item?.excerpt);
   const comment = String(item?.comment ?? "").trim();
-  if (!quote) return comment ? `${railed(comment)}\n\n` : "";
-  if (!comment) return `${railed(quote)}\n\n`;
-  // The two trailing newlines are the gap between this chip and whatever the
-  // user types after it in the composer: without them the next word lands on
-  // the answer's own line. A host that trims the prompt drops them when the
-  // chip is last, which is exactly right.
-  return `${railed(quote)}\n\n${railed(comment)}\n\n`;
+  if (!quote) return comment ? `${railedAnswer(comment)}\n\n` : "";
+  if (!comment) return `${quote}\n\n`;
+  return `${quote}\n\n${railedAnswer(comment)}\n\n`;
 }
 
 /** Labels and rails an older build may have written, still read back. */
@@ -207,42 +207,38 @@ export function draftChips(snapshot, pluginId) {
 /**
  * A chip's `send` text taken apart again: the quoted passage, and the answer the
  * user wrote under it. The two are what the edit dialog is seeded with, so this
- * has to invert `replySendText` exactly.
+ * has to invert `replySendText` — including the shapes older builds wrote.
  */
 export function splitReplySend(send) {
   const lines = String(send ?? "").replace(/\r\n?/g, "\n").split("\n");
-  let index = 0;
-  // The `引用：` label is optional so a chip written by an older build still
-  // reads back.
-  if (QUOTE_LABELS.includes(lines[0]?.trim())) index = 1;
+  const isRail = (line) => line === QUOTE_RAIL || line.startsWith(`${QUOTE_RAIL} `);
+  const answerAt = lines.findIndex(isRail);
+
+  const quoteLines = answerAt >= 0 ? lines.slice(0, answerAt) : lines;
   const quoted = [];
-  const isRailed = (line) => line === QUOTE_RAIL || line.startsWith(`${QUOTE_RAIL} `);
-  while (index < lines.length) {
-    const line = lines[index];
-    const trimmed = line.trim();
-    if (trimmed === "" && quoted.length === 0) break;
-    if (isRailed(line)) quoted.push(line === QUOTE_RAIL ? "" : line.slice(QUOTE_RAIL.length + 1));
-    else if (line.startsWith("  ")) quoted.push(line.slice(2));
-    else if (trimmed === ">") quoted.push("");
-    else if (line.startsWith("> ")) quoted.push(line.slice(2));
-    else break;
-    index += 1;
+  for (let line of quoteLines) {
+    if (line === QUOTE_RAIL) continue;
+    if (QUOTE_LABELS.includes(line.trim())) continue;
+    if (line.startsWith("  ")) line = line.slice(2);
+    if (line.trim() === ">") line = "";
+    else if (line.startsWith("> ")) line = line.slice(2);
+    quoted.push(line);
   }
-  // Everything after the rail block is the answer; a leading blank line and any
-  // label an older build wrote are dropped.
-  const rest = lines.slice(index);
+  while (quoted.length > 0 && quoted.at(-1).trim() === "") quoted.pop();
+  while (quoted.length > 0 && quoted[0].trim() === "") quoted.shift();
+
+  if (answerAt < 0) return { excerpt: quoted.join("\n"), comment: "" };
+  const rest = lines.slice(answerAt);
+  rest[0] = rest[0] === QUOTE_RAIL ? "" : rest[0].slice(QUOTE_RAIL.length + 1);
+  for (let i = 1; i < rest.length; i += 1) {
+    if (rest[i] === QUOTE_RAIL) rest[i] = "";
+    else if (rest[i].startsWith("  ")) rest[i] = rest[i].slice(2);
+  }
   while (rest.length > 0 && rest[0].trim() === "") rest.shift();
   if (rest.length > 0) {
-    // The answer opens with the rail too; an older chip may have a label there.
-    if (rest[0] === QUOTE_RAIL) rest.shift();
-    else if (rest[0].startsWith(`${QUOTE_RAIL} `)) rest[0] = rest[0].slice(QUOTE_RAIL.length + 1);
-    const first = rest[0]?.trimStart() ?? "";
+    const first = rest[0].trimStart();
     const label = LEGACY_ANSWER_LABELS.find((candidate) => first.startsWith(candidate));
     if (label) rest[0] = rest[0].slice(rest[0].indexOf(label) + label.length).trimStart();
-    for (let i = 1; i < rest.length; i += 1) {
-      if (rest[i] === QUOTE_RAIL) rest[i] = "";
-      else if (rest[i].startsWith("  ")) rest[i] = rest[i].slice(2);
-    }
   }
   return { excerpt: quoted.join("\n"), comment: rest.join("\n").trim() };
 }
