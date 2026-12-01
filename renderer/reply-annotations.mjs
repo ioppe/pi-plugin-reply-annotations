@@ -46,29 +46,37 @@ export function quoteLines(excerpt) {
  * the user wrote. The chip shows only its label, so this is where the text
  * actually travels to the model.
  */
-/** The rail drawn in front of every quoted line. */
+/** The rail that opens each block: the quote, then the answer. */
 export const QUOTE_RAIL = "▍";
 
 /** The label an older build put in front of the answer; stripped when reading. */
 const LEGACY_ANSWER_LABELS = ["我的回复：", "**我的回复：**"];
 
+/** One block, opened by the rail and continued two spaces in. */
+function railed(text) {
+  return String(text)
+    .split("\n")
+    .map((line, index) => {
+      if (index === 0) return line === "" ? QUOTE_RAIL : `${QUOTE_RAIL} ${line}`;
+      return line === "" ? QUOTE_RAIL : `  ${line}`;
+    })
+    .join("\n");
+}
+
 /**
  * One chip's text.
  *
  * A user message is rendered as plain text in this host — no Markdown at all —
- * so the separation has to be drawn with characters: a `▍` rail per quoted
- * line, then a blank line, then the answer as plain text. No label: the blank
- * line is the boundary, and the answer stays the user's own words.
+ * so the structure has to be drawn with characters. Each half is its own block
+ * opened by one `▍` and continued two spaces in, and the two blocks are split by
+ * a blank line: the quote first, then the answer, which opens with the rail too.
  */
 export function replySendText(item) {
   const quote = clampExcerpt(item?.excerpt);
   const comment = String(item?.comment ?? "").trim();
-  const rail = quote
-    .split("\n")
-    .map((line) => (line.trim() === "" ? QUOTE_RAIL : `${QUOTE_RAIL} ${line}`))
-    .join("\n");
-  if (!rail) return comment;
-  return comment ? `${rail}\n\n${comment}` : rail;
+  if (!quote) return comment ? railed(comment) : "";
+  if (!comment) return railed(quote);
+  return `${railed(quote)}\n\n${railed(comment)}`;
 }
 
 /** Labels and rails an older build may have written, still read back. */
@@ -193,12 +201,13 @@ export function splitReplySend(send) {
   // reads back.
   if (QUOTE_LABELS.includes(lines[0]?.trim())) index = 1;
   const quoted = [];
+  const isRailed = (line) => line === QUOTE_RAIL || line.startsWith(`${QUOTE_RAIL} `);
   while (index < lines.length) {
     const line = lines[index];
     const trimmed = line.trim();
     if (trimmed === "" && quoted.length === 0) break;
-    if (trimmed === QUOTE_RAIL) quoted.push("");
-    else if (trimmed.startsWith(`${QUOTE_RAIL} `)) quoted.push(line.slice(line.indexOf(QUOTE_RAIL) + QUOTE_RAIL.length + 1));
+    if (isRailed(line)) quoted.push(line === QUOTE_RAIL ? "" : line.slice(QUOTE_RAIL.length + 1));
+    else if (line.startsWith("  ")) quoted.push(line.slice(2));
     else if (trimmed === ">") quoted.push("");
     else if (line.startsWith("> ")) quoted.push(line.slice(2));
     else break;
@@ -209,9 +218,16 @@ export function splitReplySend(send) {
   const rest = lines.slice(index);
   while (rest.length > 0 && rest[0].trim() === "") rest.shift();
   if (rest.length > 0) {
-    const first = rest[0].trimStart();
+    // The answer opens with the rail too; an older chip may have a label there.
+    if (rest[0] === QUOTE_RAIL) rest.shift();
+    else if (rest[0].startsWith(`${QUOTE_RAIL} `)) rest[0] = rest[0].slice(QUOTE_RAIL.length + 1);
+    const first = rest[0]?.trimStart() ?? "";
     const label = LEGACY_ANSWER_LABELS.find((candidate) => first.startsWith(candidate));
     if (label) rest[0] = rest[0].slice(rest[0].indexOf(label) + label.length).trimStart();
+    for (let i = 1; i < rest.length; i += 1) {
+      if (rest[i] === QUOTE_RAIL) rest[i] = "";
+      else if (rest[i].startsWith("  ")) rest[i] = rest[i].slice(2);
+    }
   }
   return { excerpt: quoted.join("\n"), comment: rest.join("\n").trim() };
 }

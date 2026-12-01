@@ -32,16 +32,16 @@ Each chip's replace-with text is the quoted passage followed by your answer:
 
 ```text
 ▍ the passage you selected
-▍ second line
+  second line
 
-what you think about it
+▍ what you think about it
 ```
 
 A user message in this host is rendered as **plain text** — no Markdown — so
-`> quote` and `**bold**` would appear literally. The separation is therefore
-drawn with characters: a `▍` rail on every quoted line, then one blank line, then
-the answer as plain text. The answer carries no label: the blank line is the
-boundary, and what you typed stays your own words.
+`> quote` and `**bold**` would appear literally. The structure is therefore
+drawn with characters: each half is a block opened by one `▍` and continued two
+spaces in, and the quote and the answer are split by a blank line. Hard line
+breaks from the passage stay, and long lines wrap to the bubble width.
 
 So the prompt the model receives contains every quote and every answer in
 order, while the composer stays short.
