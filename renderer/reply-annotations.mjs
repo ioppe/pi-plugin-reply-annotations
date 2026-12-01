@@ -46,14 +46,25 @@ export function quoteLines(excerpt) {
  * the user wrote. The chip shows only its label, so this is where the text
  * actually travels to the model.
  */
+/**
+ * One chip's text, with the two halves labelled.
+ *
+ * The host renders `> …` as a barely tinted block, which reads as ordinary text
+ * next to the answer, so the separation has to be in the text itself: a bold
+ * `引用：` label, the quote, a blank line, then a bold `我的回复：` label with the
+ * answer. Labels also keep the model from confusing the passage with the reply.
+ */
 export function replySendText(item) {
   const quote = quoteLines(clampExcerpt(item?.excerpt));
   const comment = String(item?.comment ?? "").trim();
   if (!quote) return comment;
-  // A blank line keeps the quoted passage and the answer apart once the chip is
-  // expanded into the prompt: `> …` is one block, the answer is another.
-  return comment ? `${quote}\n\n我的回复：${comment}` : quote;
+  return comment
+    ? `**引用：**\n${quote}\n\n**我的回复：** ${comment}`
+    : `**引用：**\n${quote}`;
 }
+
+const QUOTE_LABELS = ["**引用：**", "引用："];
+const ANSWER_LABELS = ["**我的回复：**", "我的回复："];
 
 /**
  * The `引用 N` label a composer chip carries. A plugin-mark chip's accessible
@@ -169,20 +180,24 @@ export function draftChips(snapshot, pluginId) {
  */
 export function splitReplySend(send) {
   const lines = String(send ?? "").replace(/\r\n?/g, "\n").split("\n");
-  const quoted = [];
   let index = 0;
-  while (index < lines.length && (lines[index] === ">" || lines[index].startsWith("> "))) {
-    quoted.push(lines[index] === ">" ? "" : lines[index].slice(2));
+  // The `引用：` label is optional so a chip written by an older build still
+  // reads back.
+  if (QUOTE_LABELS.includes(lines[0]?.trim())) index = 1;
+  const quoted = [];
+  while (index < lines.length && (lines[index].trim() === ">" || lines[index].startsWith("> "))) {
+    quoted.push(lines[index].trim() === ">" ? "" : lines[index].slice(2));
     index += 1;
   }
-  // The answer follows a blank line, so leading empty lines are not part of it.
   const rest = lines.slice(index);
-  const answerIndex = rest.findIndex((line) => line.startsWith("我的回复："));
+  const answerIndex = rest.findIndex((line) => {
+    const text = line.trimStart();
+    return ANSWER_LABELS.some((label) => text.startsWith(label));
+  });
   if (answerIndex >= 0) {
-    return {
-      excerpt: quoted.join("\n"),
-      comment: rest[answerIndex].slice("我的回复：".length),
-    };
+    const line = rest[answerIndex];
+    const label = ANSWER_LABELS.find((candidate) => line.trimStart().startsWith(candidate));
+    return { excerpt: quoted.join("\n"), comment: line.slice(line.indexOf(label) + label.length).trim() };
   }
   return { excerpt: quoted.join("\n"), comment: rest.join("\n").trim() };
 }

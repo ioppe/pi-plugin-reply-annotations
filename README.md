@@ -31,15 +31,16 @@ Send.
 Each chip's replace-with text is the quoted passage followed by your answer:
 
 ```text
+**引用：**
 > the passage you selected
 
-我的回复：what you think about it
+**我的回复：** what you think about it
 ```
 
-The blank line matters: when the chip expands into the prompt, the quoted
-passage and your answer stay two separate blocks instead of one run-on
-paragraph. Chips are also inserted as their own paragraph, so what you typed in
-the composer never runs into them.
+Both halves carry a bold label. The host renders `> …` as a barely tinted
+block, which reads like ordinary text next to the answer, so the separation has
+to live in the text itself — a label for the quote, a blank line, a label for
+the answer.
 
 So the prompt the model receives contains every quote and every answer in
 order, while the composer stays short.
