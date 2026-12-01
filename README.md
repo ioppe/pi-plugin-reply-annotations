@@ -31,16 +31,16 @@ Send.
 Each chip's replace-with text is the quoted passage followed by your answer:
 
 ```text
-**引用：**
-> the passage you selected
+▍ the passage you selected
+▍ second line
 
-**我的回复：** what you think about it
+我的回复：what you think about it
 ```
 
-Both halves carry a bold label. The host renders `> …` as a barely tinted
-block, which reads like ordinary text next to the answer, so the separation has
-to live in the text itself — a label for the quote, a blank line, a label for
-the answer.
+A user message in this host is rendered as **plain text** — no Markdown — so
+`> quote` and `**bold**` would appear literally. The separation is therefore
+drawn with characters: a `▍` rail on every quoted line, a blank line, then the
+`我的回复：` label in front of the answer.
 
 So the prompt the model receives contains every quote and every answer in
 order, while the composer stays short.

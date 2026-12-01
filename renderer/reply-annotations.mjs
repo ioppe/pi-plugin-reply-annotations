@@ -46,25 +46,34 @@ export function quoteLines(excerpt) {
  * the user wrote. The chip shows only its label, so this is where the text
  * actually travels to the model.
  */
+/** The rail drawn in front of every quoted line. */
+export const QUOTE_RAIL = "▍";
+
+const ANSWER_LABEL = "我的回复：";
+
 /**
- * One chip's text, with the two halves labelled.
+ * One chip's text.
  *
- * The host renders `> …` as a barely tinted block, which reads as ordinary text
- * next to the answer, so the separation has to be in the text itself: a bold
- * `引用：` label, the quote, a blank line, then a bold `我的回复：` label with the
- * answer. Labels also keep the model from confusing the passage with the reply.
+ * A user message is rendered as plain text in this host — no Markdown at all —
+ * so `> quote` and `**bold**` would show up literally. The separation therefore
+ * has to be drawn with characters: a `▍` rail per quoted line, a blank line, and
+ * a `我的回复：` label in front of the answer. It reads the same whatever the
+ * renderer does with it, and the model still sees an unambiguous boundary.
  */
 export function replySendText(item) {
-  const quote = quoteLines(clampExcerpt(item?.excerpt));
+  const quote = clampExcerpt(item?.excerpt);
   const comment = String(item?.comment ?? "").trim();
-  if (!quote) return comment;
-  return comment
-    ? `**引用：**\n${quote}\n\n**我的回复：** ${comment}`
-    : `**引用：**\n${quote}`;
+  const rail = quote
+    .split("\n")
+    .map((line) => (line.trim() === "" ? QUOTE_RAIL : `${QUOTE_RAIL} ${line}`))
+    .join("\n");
+  if (!comment) return rail;
+  return `${rail}\n\n${ANSWER_LABEL}${comment}`;
 }
 
+/** Labels and rails an older build may have written, still read back. */
 const QUOTE_LABELS = ["**引用：**", "引用："];
-const ANSWER_LABELS = ["**我的回复：**", "我的回复："];
+const ANSWER_LABELS = [ANSWER_LABEL, "**我的回复：**", "我的回复："];
 
 /**
  * The `引用 N` label a composer chip carries. A plugin-mark chip's accessible
@@ -185,8 +194,15 @@ export function splitReplySend(send) {
   // reads back.
   if (QUOTE_LABELS.includes(lines[0]?.trim())) index = 1;
   const quoted = [];
-  while (index < lines.length && (lines[index].trim() === ">" || lines[index].startsWith("> "))) {
-    quoted.push(lines[index].trim() === ">" ? "" : lines[index].slice(2));
+  while (index < lines.length) {
+    const line = lines[index];
+    const trimmed = line.trim();
+    if (trimmed === "" && quoted.length === 0) break;
+    if (trimmed === QUOTE_RAIL) quoted.push("");
+    else if (trimmed.startsWith(`${QUOTE_RAIL} `)) quoted.push(line.slice(line.indexOf(QUOTE_RAIL) + QUOTE_RAIL.length + 1));
+    else if (trimmed === ">") quoted.push("");
+    else if (line.startsWith("> ")) quoted.push(line.slice(2));
+    else break;
     index += 1;
   }
   const rest = lines.slice(index);
