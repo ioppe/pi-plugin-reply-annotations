@@ -49,16 +49,16 @@ export function quoteLines(excerpt) {
 /** The rail drawn in front of every quoted line. */
 export const QUOTE_RAIL = "▍";
 
-const ANSWER_LABEL = "我的回复：";
+/** The label an older build put in front of the answer; stripped when reading. */
+const LEGACY_ANSWER_LABELS = ["我的回复：", "**我的回复：**"];
 
 /**
  * One chip's text.
  *
  * A user message is rendered as plain text in this host — no Markdown at all —
- * so `> quote` and `**bold**` would show up literally. The separation therefore
- * has to be drawn with characters: a `▍` rail per quoted line, a blank line, and
- * a `我的回复：` label in front of the answer. It reads the same whatever the
- * renderer does with it, and the model still sees an unambiguous boundary.
+ * so the separation has to be drawn with characters: a `▍` rail per quoted
+ * line, then a blank line, then the answer as plain text. No label: the blank
+ * line is the boundary, and the answer stays the user's own words.
  */
 export function replySendText(item) {
   const quote = clampExcerpt(item?.excerpt);
@@ -67,13 +67,12 @@ export function replySendText(item) {
     .split("\n")
     .map((line) => (line.trim() === "" ? QUOTE_RAIL : `${QUOTE_RAIL} ${line}`))
     .join("\n");
-  if (!comment) return rail;
-  return `${rail}\n\n${ANSWER_LABEL}${comment}`;
+  if (!rail) return comment;
+  return comment ? `${rail}\n\n${comment}` : rail;
 }
 
 /** Labels and rails an older build may have written, still read back. */
 const QUOTE_LABELS = ["**引用：**", "引用："];
-const ANSWER_LABELS = [ANSWER_LABEL, "**我的回复：**", "我的回复："];
 
 /**
  * The `引用 N` label a composer chip carries. A plugin-mark chip's accessible
@@ -205,15 +204,14 @@ export function splitReplySend(send) {
     else break;
     index += 1;
   }
+  // Everything after the rail block is the answer; a leading blank line and any
+  // label an older build wrote are dropped.
   const rest = lines.slice(index);
-  const answerIndex = rest.findIndex((line) => {
-    const text = line.trimStart();
-    return ANSWER_LABELS.some((label) => text.startsWith(label));
-  });
-  if (answerIndex >= 0) {
-    const line = rest[answerIndex];
-    const label = ANSWER_LABELS.find((candidate) => line.trimStart().startsWith(candidate));
-    return { excerpt: quoted.join("\n"), comment: line.slice(line.indexOf(label) + label.length).trim() };
+  while (rest.length > 0 && rest[0].trim() === "") rest.shift();
+  if (rest.length > 0) {
+    const first = rest[0].trimStart();
+    const label = LEGACY_ANSWER_LABELS.find((candidate) => first.startsWith(candidate));
+    if (label) rest[0] = rest[0].slice(rest[0].indexOf(label) + label.length).trimStart();
   }
   return { excerpt: quoted.join("\n"), comment: rest.join("\n").trim() };
 }
