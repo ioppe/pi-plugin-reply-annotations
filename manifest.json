@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "ioppe.reply-annotations",
   "name": "Reply Annotations",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Quote any passage of a message and answer it as a 引用 chip in the composer.",
   "i18n": {
     "en": {
@@ -16,18 +16,22 @@
       "safetyNotes": "仅在聊天窗口内运行（renderer.extension）：只观察你的文字选中并把「引用」chip 写进输入框草稿；不读文件、不联网、不调用智能体，也不会自动发送。"
     }
   },
-  "author": {
-    "name": "ioppe",
-    "url": "https://github.com/ioppe"
-  },
+  "author": "ioppe",
   "repository": "https://github.com/ioppe/pi-plugin-reply-annotations",
   "homepage": "https://github.com/ioppe/pi-plugin-reply-annotations#readme",
   "main": "main.js",
   "renderer": "renderer/index.mjs",
-  "rendererActions": ["composer.readDraft", "composer.replaceDraft"],
-  "permissions": ["renderer.extension"],
+  "rendererActions": [
+    "composer.readDraft",
+    "composer.replaceDraft"
+  ],
+  "permissions": [
+    "renderer.extension"
+  ],
   "engines": {
     "piDesktop": ">=0.1.0"
   },
-  "activationEvents": ["onStartup"]
+  "activationEvents": [
+    "onStartup"
+  ]
 }
