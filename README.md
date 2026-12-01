@@ -32,8 +32,14 @@ Each chip's replace-with text is the quoted passage followed by your answer:
 
 ```text
 > the passage you selected
+
 我的回复：what you think about it
 ```
+
+The blank line matters: when the chip expands into the prompt, the quoted
+passage and your answer stay two separate blocks instead of one run-on
+paragraph. Chips are also inserted as their own paragraph, so what you typed in
+the composer never runs into them.
 
 So the prompt the model receives contains every quote and every answer in
 order, while the composer stays short.

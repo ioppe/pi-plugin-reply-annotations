@@ -50,7 +50,9 @@ export function replySendText(item) {
   const quote = quoteLines(clampExcerpt(item?.excerpt));
   const comment = String(item?.comment ?? "").trim();
   if (!quote) return comment;
-  return comment ? `${quote}\n我的回复：${comment}` : quote;
+  // A blank line keeps the quoted passage and the answer apart once the chip is
+  // expanded into the prompt: `> …` is one block, the answer is another.
+  return comment ? `${quote}\n\n我的回复：${comment}` : quote;
 }
 
 /**
@@ -62,6 +64,17 @@ export function chipLabel(ariaLabel) {
   const text = String(ariaLabel ?? "");
   const head = text.split(" \u2014 ")[0].trim();
   return head.startsWith("引用 ") ? head : null;
+}
+
+/**
+ * `text` with `count` chips appended, each on its own paragraph: what the user
+ * typed and what the chip expands into must not run together once the prompt is
+ * assembled.
+ */
+function withChips(text, count) {
+  const chips = Array.from({ length: count }, () => DRAFT_MARK).join("\n\n");
+  const body = text.replace(/\s+$/, "");
+  return body ? `${body}\n\n${chips}` : chips;
 }
 
 /** Whether a draft mark is one of this plugin's own `引用` chips. */
@@ -107,7 +120,7 @@ export function draftWithMarks(snapshot, items, pluginId) {
   const existing = Array.isArray(snapshot?.marks) ? snapshot.marks.filter(Boolean) : [];
   const { marks, count } = renumberMarks(existing, pluginId);
   return {
-    text: `${text}${DRAFT_MARK.repeat(list.length)}`,
+    text: withChips(text, list.length),
     marks: [
       ...marks,
       ...list.map((item, index) => ({
@@ -162,10 +175,14 @@ export function splitReplySend(send) {
     quoted.push(lines[index] === ">" ? "" : lines[index].slice(2));
     index += 1;
   }
+  // The answer follows a blank line, so leading empty lines are not part of it.
   const rest = lines.slice(index);
-  const answerLine = rest.find((line) => line.startsWith("我的回复："));
-  return {
-    excerpt: quoted.join("\n"),
-    comment: answerLine ? answerLine.slice("我的回复：".length) : rest.join("\n").trim(),
-  };
+  const answerIndex = rest.findIndex((line) => line.startsWith("我的回复："));
+  if (answerIndex >= 0) {
+    return {
+      excerpt: quoted.join("\n"),
+      comment: rest[answerIndex].slice("我的回复：".length),
+    };
+  }
+  return { excerpt: quoted.join("\n"), comment: rest.join("\n").trim() };
 }
