@@ -42,6 +42,11 @@ what you type in the composer
 The chip's text ends with a blank line, so whatever you type after it in the
 composer starts a paragraph of its own instead of continuing the answer's line.
 
+A new chip lands right after the chip already in the draft, not on a new
+paragraph: a plugin cannot read the composer caret (`replaceDraft` carries no
+caret), so the end of the chip run is the closest stand-in for "where the user
+is". With no chip yet, it goes at the end of the draft.
+
 A user message in this host is rendered as **plain text** — no Markdown — so
 `> quote` and `**bold**` would appear literally. The structure is therefore
 drawn with characters: each half is a block opened by one `▍` and continued two

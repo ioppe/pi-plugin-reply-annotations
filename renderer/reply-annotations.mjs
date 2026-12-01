@@ -98,12 +98,23 @@ export function chipLabel(ariaLabel) {
 }
 
 /**
- * `text` with `count` chips appended, each on its own paragraph: what the user
- * typed and what the chip expands into must not run together once the prompt is
- * assembled.
+ * `text` with `count` chips placed next to the chips already there.
+ *
+ * A plugin cannot read the composer caret, so "where the user is" is not
+ * available; the closest thing is the end of the chip run. A new chip therefore
+ * lands right after the last existing chip — the neighbour the user asked for —
+ * and only falls to the end of the draft when there is no chip yet.
+ *
+ * No newline is added between chips: each chip's own text ends with a blank
+ * line, so the block after it still starts a paragraph of its own.
  */
 function withChips(text, count) {
-  const chips = Array.from({ length: count }, () => DRAFT_MARK).join("\n\n");
+  const chips = Array.from({ length: count }, () => DRAFT_MARK).join("");
+  const lastChip = text.lastIndexOf(DRAFT_MARK);
+  if (lastChip >= 0) {
+    const at = lastChip + 1;
+    return `${text.slice(0, at)}${chips}${text.slice(at)}`;
+  }
   const body = text.replace(/\s+$/, "");
   return body ? `${body}\n\n${chips}` : chips;
 }
