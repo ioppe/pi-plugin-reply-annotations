@@ -28,36 +28,24 @@ Send.
 
 ## What the chips carry
 
-Each chip's replace-with text is the quoted passage followed by your answer:
+The model receives the selected passage as a Markdown blockquote. Each quoted
+line starts with `> `, and an empty line inside the passage becomes `>`.
+The reply you wrote for that passage follows after a blank line. Text you type
+directly after the chips starts flush left, one blank line below the last
+reply. Additional spaces and newlines you type yourself are kept.
 
 ```text
-▍ the passage you selected
-  second line
+> First line of the selected passage
+> Second line of the selected passage
 
-what you think about it
+Explain how these two steps are related.
 
-what you type in the composer
+I also have a question about the next section.
 ```
 
-The chip's text ends with a blank line, so whatever you type after it in the
-composer starts a paragraph of its own instead of continuing the answer's line.
-
-A new chip lands right after the chip already in the draft, not on a new
-paragraph: a plugin cannot read the composer caret (`replaceDraft` carries no
-caret), so the end of the chip run is the closest stand-in for "where the user
-is". With no chip yet, it goes at the end of the draft.
-
-A user message in this host is rendered as **plain text** — no Markdown — so
-`> quote` and `**bold**` would appear literally. The structure is therefore
-drawn with one character: the quoted passage opens with a `▍` rail (its
-continuation lines two spaces in, a blank line inside the passage keeping the
-rail), then one blank line, then the answer as plain text. The rail is what makes
-the first half read as a quotation, and it is also the boundary
-`splitReplySend` uses. Hard line
-breaks from the passage stay, and long lines wrap to the bubble width.
-
-So the prompt the model receives contains every quote and every answer in
-order, while the composer stays short.
+PI-Desktop shows the `>` characters in sent user messages. Each chip stays
+compact in the composer. You can place several chips side by side and edit a
+quote from an earlier draft.
 
 Chips are renumbered `引用 1..N` in draft order on every write, so deleting one
 never leaves two chips with the same label. Renumbering happens on a write
@@ -104,7 +92,7 @@ pi-plugin publish .        # writes dist/<id>-<version>.piplug + submission.json
 from, so tag before publishing:
 
 ```bash
-git tag v0.1.0 && git push origin main --tags
+git tag v0.1.2 && git push origin main refs/tags/v0.1.2
 ```
 
 ## License

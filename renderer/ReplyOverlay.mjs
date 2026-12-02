@@ -17,6 +17,7 @@
  */
 import { createElement as h, useEffect, useRef, useState } from "react";
 import { ReplyDialog } from "./ReplyDialog.mjs";
+import { bindInlineQuoteBreaks } from "./inline-quote-breaks.mjs";
 import { chipLabel, clampExcerpt, draftChips, splitReplySend } from "./reply-annotations.mjs";
 import { describeSelection, floatingAnchor } from "./selection.mjs";
 
@@ -78,8 +79,14 @@ export function ReplyOverlay({ pi }) {
   // The draft is the truth about which chips exist and what they are called.
   useEffect(() => {
     if (typeof pi.composer?.subscribeDraft !== "function") return undefined;
+    const doc = globalThis.document;
+    // The draft keeps one real LF after each of our chips; the host paints it as
+    // a line break, and this only hides that line.
+    const breaks = doc ? bindInlineQuoteBreaks(doc, pi.plugin.id) : null;
+    let unsubscribe;
     try {
-      return pi.composer.subscribeDraft((snapshot) => {
+      unsubscribe = pi.composer.subscribeDraft((snapshot) => {
+        breaks?.update(snapshot);
         const next = draftChips(snapshot, pi.plugin.id);
         setChips(next);
         // A deleted chip must take its panel with it.
@@ -88,10 +95,16 @@ export function ReplyOverlay({ pi }) {
         );
       });
     } catch {
-      // Without the draft feed the panels simply outlive a deleted chip; the
-      // feature still works, so this is not worth breaking the overlay over.
+      // Without the draft feed the panels simply outlive a deleted chip and the
+      // chips keep their host lines; the feature still works, so this is not
+      // worth breaking the overlay over.
+      breaks?.dispose();
       return undefined;
     }
+    return () => {
+      unsubscribe?.();
+      breaks?.dispose();
+    };
   }, [pi]);
 
   // A placed chip is the host's own element and answers no click of its own, so

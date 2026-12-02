@@ -41,12 +41,7 @@ export function quoteLines(excerpt) {
   return lines.map((line) => (line.trim() === "" ? ">" : `> ${line}`)).join("\n");
 }
 
-/**
- * What one chip sends in place of itself: the quoted passage, then the answer
- * the user wrote. The chip shows only its label, so this is where the text
- * actually travels to the model.
- */
-/** The rail that opens the quoted passage. */
+/** The rail an older build drew in front of a quoted line; read, never written. */
 export const QUOTE_RAIL = "▍";
 
 /** The label an older build put in front of the answer; stripped when reading. */
@@ -58,38 +53,27 @@ const BLOCK_GAP = "\n\n";
 /** The answer used to be marked with this; still read back from older chips. */
 const ANSWER_MARK = "\u200B";
 
-/** The quote block: one rail on its first line, continuation lines two in. */
-function railedQuote(text) {
-  return String(text)
-    .split("\n")
-    .map((line, index) => {
-      // A blank line inside the passage keeps the rail, so the block stays one
-      // block and can be read back whole.
-      if (line === "") return QUOTE_RAIL;
-      return index === 0 ? `${QUOTE_RAIL} ${line}` : `  ${line}`;
-    })
-    .join("\n");
+/**
+ * Split the paragraph break across the mark and the draft. The host looks at
+ * the character AFTER a mark's token when deciding whether to synthesize a
+ * space. A real LF at that position suppresses it, even for adjacent quotes.
+ */
+export function usesDraftBreak(send) {
+  return typeof send === "string" && send.startsWith("> ") &&
+    send.endsWith("\n") && !send.endsWith(BLOCK_GAP);
 }
 
-/**
- * One chip's text: the quoted passage opened by a `▍` rail, a blank line, then
- * the answer as plain text.
- *
- * A user message is rendered as plain text in this host — no Markdown at all —
- * so the structure has to be drawn with characters, and the rail is what makes
- * the quoted half read as a quotation.
- *
- * The text ends with two newlines: the gap between this chip and whatever the
- * user types after it. A host that trims the prompt drops them when the chip is
- * last, which is exactly right.
- */
 export function replySendText(item) {
   const quote = clampExcerpt(item?.excerpt);
   const comment = String(item?.comment ?? "").trim();
   if (!quote) return comment ? `${comment}${BLOCK_GAP}` : "";
-  const block = railedQuote(quote);
-  if (!comment) return `${block}${BLOCK_GAP}`;
-  return `${block}${BLOCK_GAP}${comment}${BLOCK_GAP}`;
+  const block = quoteLines(quote);
+  return comment ? `${block}${BLOCK_GAP}${comment}\n` : `${block}\n`;
+}
+
+/** Move just the final LF of the earlier preview's mark into the draft. */
+function placedSend(send) {
+  return send.startsWith("> ") && send.endsWith(BLOCK_GAP) ? send.slice(0, -1) : send;
 }
 
 /** Labels and rails an older build may have written, still read back. */
@@ -107,25 +91,25 @@ export function chipLabel(ariaLabel) {
 }
 
 /**
- * `text` with `count` chips placed next to the chips already there.
- *
- * A plugin cannot read the composer caret, so "where the user is" is not
- * available; the closest thing is the end of the chip run. A new chip therefore
- * lands right after the last existing chip — the neighbour the user asked for —
- * and only falls to the end of the draft when there is no chip yet.
- *
- * No newline is added between chips: each chip's own text ends with a blank
- * line, so the block after it still starts a paragraph of its own.
+ * Rebuild only chip slots and the single separator we own after each one.
+ * An extra user newline, a foreign mark or text pasted anywhere else in the
+ * draft is not a separator of ours: copy it verbatim. The marks are in draft
+ * order; newly placed marks go immediately after the last existing mark.
  */
-function withChips(text, count) {
-  const chips = Array.from({ length: count }, () => DRAFT_MARK).join("");
-  const lastChip = text.lastIndexOf(DRAFT_MARK);
-  if (lastChip >= 0) {
-    const at = lastChip + 1;
-    return `${text.slice(0, at)}${chips}${text.slice(at)}`;
+function layoutDraft(text, before, after, pluginId) {
+  const slot = (mark) => usesDraftBreak(mark?.send) ? `${DRAFT_MARK}\n` : DRAFT_MARK;
+  const added = after.slice(before.length).map(slot).join("");
+  if (before.length === 0) {
+    const gap = !text || text.endsWith(BLOCK_GAP) ? "" : text.endsWith("\n") ? "\n" : BLOCK_GAP;
+    return text + gap + added;
   }
-  const body = text.replace(/\s+$/, "");
-  return body ? `${body}\n\n${chips}` : chips;
+  let index = 0;
+  return text.replace(/\uFFFC(\n?)/g, (_, lf) => {
+    const previous = before[index];
+    const ownBreak = isOurMark(previous, pluginId) && usesDraftBreak(previous.send);
+    const token = slot(after[index++]);
+    return token + (index === before.length ? added : "") + (ownBreak ? "" : lf);
+  });
 }
 
 /** Whether a draft mark is one of this plugin's own `引用` chips. */
@@ -151,7 +135,7 @@ function renumberMarks(marks, pluginId) {
     // a chip's content to a renumber would be far worse than a stale label.
     if (!isOurMark(mark, pluginId) || typeof mark.send !== "string") return { id: mark.id };
     seen += 1;
-    return { label: `引用 ${seen}`, send: mark.send };
+    return { label: `引用 ${seen}`, send: placedSend(mark.send) };
   });
   return { marks: next, count: seen };
 }
@@ -169,17 +153,15 @@ export function draftWithMarks(snapshot, items, pluginId) {
   if (list.length === 0) return null;
   const text = typeof snapshot?.text === "string" ? snapshot.text : "";
   const existing = Array.isArray(snapshot?.marks) ? snapshot.marks.filter(Boolean) : [];
-  const { marks, count } = renumberMarks(existing, pluginId);
-  return {
-    text: withChips(text, list.length),
-    marks: [
-      ...marks,
-      ...list.map((item, index) => ({
-        label: `引用 ${count + index + 1}`,
-        send: replySendText(item),
-      })),
-    ],
-  };
+  const prior = renumberMarks(existing, pluginId);
+  const marks = [
+    ...prior.marks,
+    ...list.map((item, index) => ({
+      label: `引用 ${prior.count + index + 1}`,
+      send: replySendText(item),
+    })),
+  ];
+  return { text: layoutDraft(text, existing, marks, pluginId), marks };
 }
 
 /**
@@ -196,9 +178,9 @@ export function replaceMarkDraft(snapshot, label, item, pluginId) {
   const next = marks.map((mark, position) => {
     if (position === index) return { label, send: replySendText(item) };
     if (!isOurMark(mark, pluginId) || typeof mark.send !== "string") return { id: mark.id };
-    return { label: mark.label, send: mark.send };
+    return { label: mark.label, send: placedSend(mark.send) };
   });
-  return { text, marks: next };
+  return { text: layoutDraft(text, marks, next, pluginId), marks: next };
 }
 
 /**
@@ -213,44 +195,76 @@ export function draftChips(snapshot, pluginId) {
     .map((mark) => ({ label: mark.label, send: mark.send }));
 }
 
+/** A `>` line: the current shape's blockquote, and one older build's too. */
+function isQuoteLine(line) {
+  return line === ">" || line.startsWith("> ");
+}
+
+/** A `▍` line: the rail an older build drew in front of the passage. */
+function isRailLine(line) {
+  return line === QUOTE_RAIL || line.startsWith(`${QUOTE_RAIL} `);
+}
+
+/** A `引用：` label standing on its own line in front of the passage. */
+function isQuoteLabel(line) {
+  return QUOTE_LABELS.includes(line.trim());
+}
+
 /**
- * A chip's `send` text taken apart again: the quoted passage, and the answer the
- * user wrote under it. The two are what the edit dialog is seeded with.
+ * The current shape: the `>` blockquote, a blank line, then the answer, all
+ * closed by the trailing gap.
  *
- * Current shape: a `▍`-railed quote block, a blank line, plain answer. Earlier
- * shapes — a `> ` blockquote, a `我的回复：` label, a zero-width marker, no rail
- * at all — are still understood, so a chip written by an older build keeps
- * editing correctly.
+ * The answer is taken as it stands. It is never searched for a label, a marker
+ * or a rail: a reply may legitimately open with `> `, `我的回复：`, a `▍` or
+ * anything else, and only the blank line and the gap are structure.
  */
-export function splitReplySend(send) {
-  const lines = String(send ?? "").replace(/\r\n?/g, "\n").split("\n");
-  const isRail = (line) => line === QUOTE_RAIL || line.startsWith(`${QUOTE_RAIL} `);
-  const isQuoteMark = (line) => line.trim() === ">" || line.startsWith("> ");
-  const isLabel = (line) => QUOTE_LABELS.includes(line.trim());
-
-  if (lines.some(isRail) || lines.some(isQuoteMark) || lines.some(isLabel)) {
-    const quoted = [];
-    let index = 0;
-    while (index < lines.length) {
-      const line = lines[index];
-      if (isLabel(line)) {
-        index += 1;
-        continue;
-      }
-      if (isRail(line)) quoted.push(line === QUOTE_RAIL ? "" : line.slice(QUOTE_RAIL.length + 1));
-      else if (line.startsWith("  ")) quoted.push(line.slice(2));
-      else if (line.trim() === ">") quoted.push("");
-      else if (isQuoteMark(line)) quoted.push(line.slice(2));
-      else break;
-      index += 1;
-    }
-    const rest = lines.slice(index);
-    while (rest.length > 0 && rest[0].trim() === "") rest.shift();
-    return { excerpt: quoted.join("\n").trim(), comment: stripAnswerMarker(rest).join("\n").trim() };
+function splitBlockquoteSend(lines) {
+  const quoted = [];
+  let index = 0;
+  while (index < lines.length && isQuoteLine(lines[index])) {
+    quoted.push(lines[index] === ">" ? "" : lines[index].slice(2));
+    index += 1;
   }
+  const comment = lines
+    .slice(index)
+    .join("\n")
+    .replace(/^\n+/, "")
+    .replace(/\s+$/, "");
+  return { excerpt: quoted.join("\n").trim(), comment };
+}
 
-  // No rail at all: the chip was written without one, or without a quote. A
-  // zero-width marker, or else the first blank line, ends the passage.
+/**
+ * An older shape: a prefix run of `▍`-railed lines, their two-space
+ * continuations, `> ` blockquote lines or a `引用：` label, then the answer —
+ * which may still carry the zero-width marker or the `我的回复：` label that
+ * build put in front of it.
+ */
+function splitPrefixSend(lines) {
+  const quoted = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (isQuoteLabel(line)) {
+      index += 1;
+      continue;
+    }
+    if (isRailLine(line)) quoted.push(line === QUOTE_RAIL ? "" : line.slice(QUOTE_RAIL.length + 1));
+    else if (line.startsWith("  ")) quoted.push(line.slice(2));
+    else if (line.trim() === ">") quoted.push("");
+    else if (isQuoteLine(line)) quoted.push(line.slice(2));
+    else break;
+    index += 1;
+  }
+  const rest = lines.slice(index);
+  while (rest.length > 0 && rest[0].trim() === "") rest.shift();
+  return { excerpt: quoted.join("\n").trim(), comment: stripAnswerMarker(rest).join("\n").trim() };
+}
+
+/**
+ * No rail, no blockquote, no label: the chip carries no passage. A zero-width
+ * marker, or else the first blank line, ends what the passage would have been.
+ */
+function splitUnmarkedSend(lines) {
   const markedAt = lines.findIndex((line) => line.startsWith(ANSWER_MARK));
   if (markedAt >= 0) {
     return {
@@ -266,6 +280,27 @@ export function splitReplySend(send) {
     excerpt: lines.slice(0, blankAt).join("\n").trim(),
     comment: lines.slice(blankAt).join("\n").replace(/^\n+/, "").trim(),
   };
+}
+
+/**
+ * A chip's `send` text taken apart again: the quoted passage, and the answer the
+ * user wrote under it. The two are what the peek panel shows and what the edit
+ * dialog is seeded with.
+ *
+ * The reader is chosen by the first line, not by characters found further down,
+ * so an answer that itself opens with `>`, `▍` or `我的回复：` is never mistaken
+ * for the boundary of another shape.
+ */
+export function splitReplySend(send) {
+  const lines = String(send ?? "").replace(/\r\n?/g, "\n").split("\n");
+  if (isQuoteLine(lines[0])) {
+    // Both review formats terminate the mark with an LF. Published v0.1.1
+    // had an explicit answer label, without a trailing LF or a required gap.
+    const current = lines.at(-1) === "" && lines.find(line => !isQuoteLine(line)) === "";
+    return current ? splitBlockquoteSend(lines) : splitPrefixSend(lines);
+  }
+  if (isRailLine(lines[0]) || isQuoteLabel(lines[0])) return splitPrefixSend(lines);
+  return splitUnmarkedSend(lines);
 }
 
 /** Drop an older build's answer label or zero-width marker. */
