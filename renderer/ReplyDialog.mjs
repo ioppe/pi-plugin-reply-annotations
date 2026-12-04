@@ -9,14 +9,20 @@
  * be selected, copied and rewritten before it is placed. What the user leaves in
  * that box is what the chip carries.
  *
+ * A passage that holds a formula can also be read rendered: one small toggle
+ * swaps the field for a read-only preview (KaTeX MathML, no font or stylesheet
+ * fetched at run time) and back. The text field stays the only state — the
+ * preview reads it and never writes back — so an edit that is momentarily
+ * invalid is still safe to leave and return from.
+ *
  * Both fields grow to fit their text (up to a share of the window), so reading a
  * long passage or writing a long answer does not mean scrolling a small box.
  * Nothing here sends a prompt: the insert only writes a draft chip the user still
  * has to send.
  */
 import { createElement as h, useEffect, useRef, useState } from "react";
+import { MathQuote, looksLikeMath } from "./QuoteMath.mjs";
 import { draftWithMarks, replaceMarkDraft } from "./reply-annotations.mjs";
-
 /** The largest a field grows before it scrolls on its own, in px. */
 function growCap(fraction) {
   const height = globalThis.window?.innerHeight ?? 800;
@@ -28,11 +34,17 @@ function growCap(fraction) {
  * the window changes. A field is capped so one long passage cannot push the
  * buttons off-screen; past the cap that field scrolls by itself.
  */
-function useAutoGrow(value, cap) {
+/**
+ * Height that shows `value` without a scrollbar, updated whenever the text or
+ * the window changes. A field is capped so one long passage cannot push the
+ * buttons off-screen; past the cap that field scrolls by itself. `shown` is a
+ * dependency because a field that was hidden measured nothing.
+ */
+function useAutoGrow(value, cap, shown = true) {
   const ref = useRef(null);
   useEffect(() => {
     const node = ref.current;
-    if (!node) return;
+    if (!node || !shown) return;
     const fit = () => {
       node.style.height = "0px";
       node.style.height = `${Math.min(Math.max(node.scrollHeight, 26), cap())}px`;
@@ -41,7 +53,7 @@ function useAutoGrow(value, cap) {
     const win = globalThis.window;
     win?.addEventListener("resize", fit);
     return () => win?.removeEventListener("resize", fit);
-  }, [value, cap]);
+  }, [value, cap, shown]);
   return ref;
 }
 
@@ -52,21 +64,63 @@ const answerCap = () => growCap(0.42);
  * The quoted passage: a `引用` label over the text itself. The text is a field,
  * not a label, so it can be selected and rewritten, and it grows to fit what it
  * holds instead of hiding lines behind a scrollbar.
+ *
+ * A quote that holds math opens rendered, because a formula is the part that is
+ * unreadable as source; `编辑原文` brings the field back. The toggle stays while
+ * the field holds math at all — the quote opened with it, or the edit does — so
+ * halving a delimiter mid-edit never strands the user without a way back to the
+ * preview. A plain quote is the field, exactly as before, with no toggle.
  */
 function QuoteBlock({ value, onChange }) {
-  const field = useAutoGrow(value, quoteCap);
+  /** Whether this passage ever offered a rendering; keeps the toggle reachable. */
+  const [mathQuote] = useState(() => looksLikeMath(value));
+  const [preview, setPreview] = useState(mathQuote);
+  const field = useAutoGrow(value, quoteCap, !preview);
+  /** Only a press on the toggle moves the caret into the field. */
+  const focusField = useRef(false);
+  useEffect(() => {
+    if (preview || !focusField.current) return;
+    focusField.current = false;
+    field.current?.focus();
+  }, [preview, field]);
+  const toggleable = mathQuote || looksLikeMath(value);
   return h(
     "section",
     { className: "ra-section ra-section-quote", "data-reply-quote": "" },
-    h("span", { className: "ra-quote-label" }, "引用"),
+    h(
+      "div",
+      { className: "ra-quote-head" },
+      h("span", { className: "ra-quote-label" }, "引用"),
+      toggleable
+        ? h(
+            "button",
+            {
+              type: "button",
+              className: "ra-quote-toggle",
+              "data-reply-quote-toggle": preview ? "preview" : "edit",
+              "aria-label": preview ? "编辑引用的原文" : "预览引用里的公式",
+              title: preview ? "编辑引用的原文" : "预览引用里的公式",
+              onClick: () => {
+                focusField.current = preview;
+                setPreview((current) => !current);
+              },
+            },
+            preview ? "编辑原文" : "预览",
+          )
+        : null,
+    ),
+    // The field stays mounted, so the source is always a real editable field
+    // and losing the preview cannot lose the text.
     h("textarea", {
       ref: field,
       className: "ra-quote-input",
       "data-reply-quote-input": "",
       "aria-label": "引用的内容，可修改",
+      hidden: preview,
       value,
       onChange: (event) => onChange(event.target.value),
     }),
+    preview ? h(MathQuote, { text: value, className: "ra-quote-preview" }) : null,
   );
 }
 

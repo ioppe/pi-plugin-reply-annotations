@@ -137,6 +137,75 @@ export const REPLY_STYLES = `
   font-size: var(--text-xs, 12px);
 }
 
+/* The quote's head: its label, and — only when the passage holds math — the one
+   toggle between reading it rendered and editing its source. */
+.ra-quote-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ra-quote-toggle {
+  padding: 0 6px;
+  border: 1px solid var(--ds-border-default, rgb(255 255 255 / 0.12));
+  border-radius: var(--radius-2xs, 6px);
+  background: transparent;
+  color: var(--ds-text-muted, rgb(255 255 255 / 0.6));
+  font: inherit;
+  font-size: var(--text-xs, 12px);
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.ra-quote-toggle:hover {
+  background: var(--ds-bg-hover, rgb(255 255 255 / 0.08));
+  color: var(--ds-text-primary, #f2f2f2);
+}
+
+.ra-quote-toggle:focus-visible {
+  outline: 2px solid var(--ds-focus, #f2f2f2);
+  outline-offset: 1px;
+}
+
+/* The read-only rendering of the quote. It reads the field's text; the field is
+   the source and the only thing that is edited. */
+.ra-quote-preview {
+  display: block;
+  min-height: 26px;
+  max-height: 34vh;
+  overflow: auto;
+  padding: 0;
+  color: var(--ds-text-secondary, rgb(255 255 255 / 0.66));
+  font-size: var(--text-xs, 12px);
+  line-height: 1.6;
+  user-select: text;
+}
+
+/* KaTeX's MathML only: Chromium lays it out itself, so there is no stylesheet,
+   font or image to fetch — these rules only place it in the flow. */
+.ra-math-quote {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ra-math-quote math {
+  font-size: 1.1em;
+}
+
+.ra-math-block {
+  display: block;
+  margin: 4px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* A formula the editor cannot parse yet: show exactly the characters typed. */
+.ra-math-literal {
+  color: var(--ds-text-muted, rgb(255 255 255 / 0.55));
+  white-space: pre-wrap;
+}
+
 /* Height comes from the text (useAutoGrow); past the cap it scrolls itself. */
 .ra-quote-input {
   width: 100%;

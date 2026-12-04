@@ -14,6 +14,8 @@
  * `describeSelection` reads the DOM; `floatingAnchor` is pure arithmetic.
  */
 
+import { readSelectionText } from "./selection-math.mjs";
+
 /** Attributes and classes the host puts on the surfaces this plugin reads. */
 export const ROW_CLASS = "message-row";
 const ROW_SELECTOR = `.${ROW_CLASS}`;
@@ -35,8 +37,8 @@ function elementOf(node) {
 export function describeSelection(selection) {
   if (!selection || (selection.rangeCount ?? 0) === 0) return null;
   if (selection.isCollapsed) return null;
-  const text = String(selection.toString?.() ?? "");
-  if (!text.trim()) return null;
+  const selected = String(selection.toString?.() ?? "");
+  if (!selected.trim()) return null;
   const range = selection.getRangeAt?.(0);
   const element = elementOf(range?.commonAncestorContainer);
   if (!element || typeof element.closest !== "function") return null;
@@ -59,6 +61,11 @@ export function describeSelection(selection) {
     element.closest("[data-message-id]")?.getAttribute?.("data-message-id") ??
     null;
   if (!messageId) return null;
+
+  // A rendered formula's two layers duplicate each other in `toString`; where
+  // the passage holds one, quote the author's TeX instead. A plain passage is
+  // left exactly as the browser reported it.
+  const text = readSelectionText(range) ?? selected;
 
   return { text, messageId, rect: box };
 }

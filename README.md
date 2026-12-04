@@ -26,6 +26,15 @@ your answer.
 Nothing is sent by the plugin. The chips are draft content; you still press
 Send.
 
+## Quoting a formula
+
+Select prose and formulas together. The reply dialog displays each formula in
+place, including subscripts, fractions and display equations. **编辑原文**
+opens the editable TeX and **预览** returns to the typeset passage. A click
+on a placed draft chip shows the saved passage again. The model receives the
+same TeX source in the ordinary blockquote. The preview runs offline using
+KaTeX 0.16.47, bundled with its MIT license in `renderer/vendor/`.
+
 ## What the chips carry
 
 The model receives the selected passage as a Markdown blockquote. Each quoted
@@ -92,7 +101,8 @@ pi-plugin publish .        # writes dist/<id>-<version>.piplug + submission.json
 from, so tag before publishing:
 
 ```bash
-git tag v0.1.2 && git push origin main refs/tags/v0.1.2
+version=$(node -p 'require("./manifest.json").version')
+git tag "v$version" && git push origin main "refs/tags/v$version"
 ```
 
 ## License

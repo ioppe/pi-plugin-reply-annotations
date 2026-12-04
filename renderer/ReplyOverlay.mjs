@@ -16,6 +16,7 @@
  * row clips its content and its action bar fades out when the pointer leaves.
  */
 import { createElement as h, useEffect, useRef, useState } from "react";
+import { MathQuote, looksLikeMath } from "./QuoteMath.mjs";
 import { ReplyDialog } from "./ReplyDialog.mjs";
 import { bindInlineQuoteBreaks } from "./inline-quote-breaks.mjs";
 import { chipLabel, clampExcerpt, draftChips, splitReplySend } from "./reply-annotations.mjs";
@@ -192,6 +193,11 @@ export function ReplyOverlay({ pi }) {
         const chip = chips.find((entry) => entry.label === peek.label);
         if (!chip) return null;
         const { excerpt, comment } = splitReplySend(chip.send);
+        // The panel shows the same quote the dialog does, so a formula reads the
+        // same in both. A plain passage stays exactly what it was.
+        const quote = looksLikeMath(excerpt)
+          ? h(MathQuote, { text: excerpt, className: "ra-peek-quote" })
+          : h("span", { className: "ra-peek-quote" }, excerpt);
         return h(
           "div",
           {
@@ -202,7 +208,7 @@ export function ReplyOverlay({ pi }) {
             "aria-label": peek.label,
           },
           h("span", { className: "ra-peek-label" }, peek.label),
-          h("span", { className: "ra-peek-quote" }, excerpt),
+          quote,
           comment ? h("span", { className: "ra-peek-text" }, comment) : null,
           h(
             "div",
