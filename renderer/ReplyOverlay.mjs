@@ -18,8 +18,10 @@
 import { createElement as h, useEffect, useRef, useState } from "react";
 import { MathQuote, looksLikeMath } from "./QuoteMath.mjs";
 import { ReplyDialog } from "./ReplyDialog.mjs";
-import { bindInlineQuoteBreaks } from "./inline-quote-breaks.mjs";
-import { chipLabel, clampExcerpt, draftChips, splitReplySend } from "./reply-annotations.mjs";
+import { bindQuoteDraftSession } from "./quote-draft-session.mjs";
+import { captureSourceAnchor } from "./source-anchor.mjs";
+import { SourceQuoteMarks } from "./SourceQuoteMarks.mjs";
+import { chipLabel, clampExcerpt, splitReplySend } from "./reply-annotations.mjs";
 import { describeSelection, floatingAnchor } from "./selection.mjs";
 
 /** How far above the selection the button floats, and its viewport margin. */
@@ -31,8 +33,14 @@ export function ReplyOverlay({ pi }) {
   const [target, setTarget] = useState(null);
   /** The open dialog: `{ excerpt, answer, editing }`, or `null`. */
   const [opened, setOpened] = useState(null);
-  /** The chips the draft holds, in draft order: `[{ label, send }]`. */
-  const [chips, setChips] = useState([]);
+  /** Draft chips and the active source marks associated with their host IDs. */
+  const [{ chips, entries }, setDraft] = useState({ chips: [], entries: [] });
+  const session = useRef(null);
+  const activeDialog = useRef(null);
+  function show(dialog) {
+    activeDialog.current = dialog;
+    setOpened(dialog);
+  }
   /** The chip the user asked to read: `{ label, left, top }`, or `null`. */
   const [peek, setPeek] = useState(null);
   const frame = useRef(0);
@@ -44,7 +52,8 @@ export function ReplyOverlay({ pi }) {
 
     const measure = () => {
       frame.current = 0;
-      const found = describeSelection(win.getSelection?.());
+      const selection = win.getSelection?.();
+      const found = describeSelection(selection);
       if (!found) {
         setTarget(null);
         return;
@@ -54,7 +63,8 @@ export function ReplyOverlay({ pi }) {
         { width: win.innerWidth, height: win.innerHeight },
         { gap: GAP, margin: MARGIN },
       );
-      setTarget({ text: found.text, left, top });
+      const anchor = captureSourceAnchor(selection, found.messageId);
+      setTarget({ text: found.text, anchor, left, top });
     };
     const schedule = () => {
       if (frame.current) return;
@@ -77,34 +87,13 @@ export function ReplyOverlay({ pi }) {
     };
   }, []);
 
-  // The draft is the truth about which chips exist and what they are called.
   useEffect(() => {
-    if (typeof pi.composer?.subscribeDraft !== "function") return undefined;
-    const doc = globalThis.document;
-    // The draft keeps one real LF after each of our chips; the host paints it as
-    // a line break, and this only hides that line.
-    const breaks = doc ? bindInlineQuoteBreaks(doc, pi.plugin.id) : null;
-    let unsubscribe;
-    try {
-      unsubscribe = pi.composer.subscribeDraft((snapshot) => {
-        breaks?.update(snapshot);
-        const next = draftChips(snapshot, pi.plugin.id);
-        setChips(next);
-        // A deleted chip must take its panel with it.
-        setPeek((current) =>
-          current && !next.some((chip) => chip.label === current.label) ? null : current,
-        );
-      });
-    } catch {
-      // Without the draft feed the panels simply outlive a deleted chip and the
-      // chips keep their host lines; the feature still works, so this is not
-      // worth breaking the overlay over.
-      breaks?.dispose();
-      return undefined;
-    }
+    const bound = bindQuoteDraftSession(pi, document, setDraft);
+    session.current = bound;
     return () => {
-      unsubscribe?.();
-      breaks?.dispose();
+      session.current = null;
+      activeDialog.current = null;
+      bound.dispose();
     };
   }, [pi]);
 
@@ -118,17 +107,20 @@ export function ReplyOverlay({ pi }) {
       const node = event.target;
       if (node?.closest?.(".ra-peek")) return;
       const chip = node?.closest?.(".composer-chip");
-      if (!chip) {
+      if (!chip || chip.hasAttribute("data-reply-source-mark")) {
         setPeek(null);
         return;
       }
       const label = chipLabel(chip.getAttribute?.("aria-label"));
-      if (!label || !chips.some((entry) => entry.label === label)) {
+      const own = (chip.title === pi.plugin.id || chip.getAttribute("aria-label")?.endsWith(` — ${pi.plugin.id}`)) &&
+        !node.closest?.(".composer-chip-remove");
+      const matches = own && label ? chips.filter(entry => entry.label === label) : [];
+      if (matches.length !== 1) {
         setPeek(null);
         return;
       }
       const rect = chip.getBoundingClientRect();
-      setPeek({ label, left: rect.left, top: rect.top - GAP });
+      setPeek({ id: matches[0].id, left: rect.left, top: rect.top - GAP });
     };
     const onKeyDown = (event) => {
       if (event.key === "Escape" && !event.isComposing) setPeek(null);
@@ -139,26 +131,22 @@ export function ReplyOverlay({ pi }) {
       doc.removeEventListener("click", onClick, true);
       doc.removeEventListener("keydown", onKeyDown);
     };
-  }, [chips]);
+  }, [chips, pi]);
 
   const openDialog = () => {
-    if (!target) return;
-    setOpened({ excerpt: clampExcerpt(target.text), answer: "", editing: null });
+    if (!target || !session.current) return;
+    show({ ...session.current.opening(), anchor: target.anchor, excerpt: clampExcerpt(target.text), answer: "", editing: null });
     setTarget(null);
   };
 
-  /** Reopen the dialog on an already-placed chip, keeping its label. */
-  const editPlaced = () => {
-    if (!peek) return;
-    const chip = chips.find((entry) => entry.label === peek.label);
-    if (!chip) {
-      setPeek(null);
-      return;
-    }
+  function editChip(id) {
+    const chip = chips.find(entry => entry.id === id);
+    if (!chip || !session.current) return;
     const { excerpt, comment } = splitReplySend(chip.send);
-    setOpened({ excerpt, answer: comment, editing: { label: peek.label } });
+    show({ ...session.current.opening(), excerpt, answer: comment, editing: { id, label: chip.label } });
     setPeek(null);
-  };
+    setTarget(null);
+  }
 
   const picker =
     target && !opened
@@ -183,14 +171,14 @@ export function ReplyOverlay({ pi }) {
         excerpt: opened.excerpt,
         answer: opened.answer,
         editing: opened.editing,
-        pi,
-        onClose: () => setOpened(null),
+        onPlace: (item) => session.current?.place(opened, item, () => activeDialog.current === opened),
+        onClose: () => { if (activeDialog.current === opened) show(null); },
       })
     : null;
 
   const peeked = peek
     ? (() => {
-        const chip = chips.find((entry) => entry.label === peek.label);
+        const chip = chips.find(entry => entry.id === peek.id);
         if (!chip) return null;
         const { excerpt, comment } = splitReplySend(chip.send);
         // The panel shows the same quote the dialog does, so a formula reads the
@@ -202,12 +190,12 @@ export function ReplyOverlay({ pi }) {
           "div",
           {
             className: "ra-peek",
-            "data-reply-peek": peek.label,
+            "data-reply-peek": chip.label,
             style: { left: `${peek.left}px`, top: `${peek.top}px` },
             role: "group",
-            "aria-label": peek.label,
+            "aria-label": chip.label,
           },
-          h("span", { className: "ra-peek-label" }, peek.label),
+          h("span", { className: "ra-peek-label" }, chip.label),
           quote,
           comment ? h("span", { className: "ra-peek-text" }, comment) : null,
           h(
@@ -215,7 +203,7 @@ export function ReplyOverlay({ pi }) {
             { className: "ra-peek-actions" },
             h(
               "button",
-              { type: "button", className: "ra-secondary", "data-reply-edit": "", onClick: editPlaced },
+              { type: "button", className: "ra-secondary", "data-reply-edit": "", onClick: () => editChip(chip.id) },
               "编辑",
             ),
           ),
@@ -223,5 +211,6 @@ export function ReplyOverlay({ pi }) {
       })()
     : null;
 
-  return h("div", { className: "ra-root" }, picker, peeked, dialog);
+  return h("div", { className: "ra-root" },
+    !opened && entries.length > 0 && h(SourceQuoteMarks, { entries, onEdit: editChip }), picker, peeked, dialog);
 }

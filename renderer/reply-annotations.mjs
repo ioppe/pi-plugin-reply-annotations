@@ -71,8 +71,12 @@ export function replySendText(item) {
   return comment ? `${block}${BLOCK_GAP}${comment}\n` : `${block}\n`;
 }
 
-/** Move just the final LF of the earlier preview's mark into the draft. */
+/**
+ * Move just the final LF of the earlier preview's mark into the draft. A mark
+ * that states no payload is passed through untouched.
+ */
 function placedSend(send) {
+  if (typeof send !== "string") return send;
   return send.startsWith("> ") && send.endsWith(BLOCK_GAP) ? send.slice(0, -1) : send;
 }
 
@@ -89,29 +93,6 @@ export function chipLabel(ariaLabel) {
   const head = text.split(" \u2014 ")[0].trim();
   return head.startsWith("引用 ") ? head : null;
 }
-
-/**
- * Rebuild only chip slots and the single separator we own after each one.
- * An extra user newline, a foreign mark or text pasted anywhere else in the
- * draft is not a separator of ours: copy it verbatim. The marks are in draft
- * order; newly placed marks go immediately after the last existing mark.
- */
-function layoutDraft(text, before, after, pluginId) {
-  const slot = (mark) => usesDraftBreak(mark?.send) ? `${DRAFT_MARK}\n` : DRAFT_MARK;
-  const added = after.slice(before.length).map(slot).join("");
-  if (before.length === 0) {
-    const gap = !text || text.endsWith(BLOCK_GAP) ? "" : text.endsWith("\n") ? "\n" : BLOCK_GAP;
-    return text + gap + added;
-  }
-  let index = 0;
-  return text.replace(/\uFFFC(\n?)/g, (_, lf) => {
-    const previous = before[index];
-    const ownBreak = isOurMark(previous, pluginId) && usesDraftBreak(previous.send);
-    const token = slot(after[index++]);
-    return token + (index === before.length ? added : "") + (ownBreak ? "" : lf);
-  });
-}
-
 /** Whether a draft mark is one of this plugin's own `引用` chips. */
 function isOurMark(mark, pluginId) {
   if (mark?.kind !== "plugin") return false;
@@ -122,65 +103,239 @@ function isOurMark(mark, pluginId) {
 }
 
 /**
- * Every mark the draft holds, as `replaceDraft` takes it, with this plugin's own
- * chips **renumbered 1..k in draft order**. Renumbering is what keeps the labels
- * unique after a chip in the middle is deleted: the next write always states the
- * whole list, so `引用 1, 引用 2` can never become `引用 2, 引用 2`. Host chips
- * are passed back by `id` and left alone.
+ * Whether this snapshot proves the mark is ours, so the host may be handed the
+ * mark as `{ id }` alone. A mark restated by id keeps its own label and
+ * payload — the host never re-derives them — which is what carries a host,
+ * foreign or folded mark through a write untouched. A mark that does not state
+ * our owner field is not authenticated: it is restated by label and payload
+ * instead, so a write can never claim a mark it does not own.
  */
-function renumberMarks(marks, pluginId) {
-  let seen = 0;
-  const next = marks.map((mark) => {
-    // A mark without its `send` cannot be restated, so it is kept by id: losing
-    // a chip's content to a renumber would be far worse than a stale label.
-    if (!isOurMark(mark, pluginId) || typeof mark.send !== "string") return { id: mark.id };
-    seen += 1;
-    return { label: `引用 ${seen}`, send: placedSend(mark.send) };
-  });
-  return { marks: next, count: seen };
+function ownsId(mark, pluginId) {
+  return typeof pluginId === "string" && pluginId !== "" &&
+    mark?.pluginId === pluginId && typeof mark.id === "string" && mark.id !== "";
+}
+
+/** One `DRAFT_MARK` stand-in per mark: the slot's start, and its end. */
+function draftSlots(text) {
+  const slots = [];
+  for (let at = text.indexOf(DRAFT_MARK); at >= 0; at = text.indexOf(DRAFT_MARK, at + 1)) {
+    slots.push({ start: at, end: at + 1 });
+  }
+  return slots;
 }
 
 /**
- * The draft an insert writes: the user's text untouched, one `引用 N` chip
- * appended per reply, and every earlier chip renumbered to match what the draft
- * will actually show. Each chip's `send` is `replySendText`, so the composer
- * stays compact while the prompt still carries every quote and answer.
+ * The draft a snapshot states: its text, its marks, and one slot per mark.
+ * `null` when the two cannot describe the same draft.
+ */
+function readSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== "object" || typeof snapshot.text !== "string") return null;
+  const stated = snapshot.marks;
+  const marks = Array.isArray(stated) ? stated : stated === undefined || stated === null ? [] : null;
+  const slots = draftSlots(snapshot.text);
+  if (marks === null || slots.length !== marks.length) return null;
+  return { text: snapshot.text, marks, slots };
+}
+
+/** A UTF-16 unit that would be split by a caret placed inside a pair. */
+const HIGH_SURROGATE = /[\uD800-\uDBFF]/;
+const LOW_SURROGATE = /[\uDC00-\uDFFF]/;
+
+/**
+ * Where a write may start: the collapsed offset a bookmark reported, in
+ * `text`'s own UTF-16 coordinates, or `null` when there is no usable offset
+ * (no bookmark, a stale one, or one outside the draft).
  *
- * Returns `null` for no replies.
+ * A caret the user sees right after a chip is really past that chip's own LF:
+ * the model keeps that LF in `text` but the editor hides it behind the chip, so
+ * a write there would put the new chip before the break. Move it past the one
+ * owned LF and leave every further authored LF where the user put it.
+ */
+function insertOffset(text, slots, marks, pluginId, offset) {
+  if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > text.length) return null;
+  let at = offset;
+  const endsAt = slots.findIndex((slot) => slot.end === at);
+  if (endsAt >= 0 && text[at] === "\n" && isOurMark(marks[endsAt], pluginId) &&
+    usesDraftBreak(marks[endsAt]?.send)) {
+    at += 1;
+  }
+  // Never land between the halves of a surrogate pair.
+  if (at > 0 && at < text.length && HIGH_SURROGATE.test(text[at - 1]) && LOW_SURROGATE.test(text[at])) {
+    at -= 1;
+  }
+  return at;
+}
+
+/**
+ * The mark a write rewrites: the `id` the host gave it, or — for a snapshot
+ * that predates ids — its label. Only our own chips can be rewritten.
+ */
+function editIndex(marks, editId, pluginId) {
+  const byId = marks.findIndex((mark) => typeof mark?.id === "string" && mark.id === editId);
+  if (byId >= 0) return isOurMark(marks[byId], pluginId) ? byId : -1;
+  return marks.findIndex((mark) => isOurMark(mark, pluginId) && mark.label === editId);
+}
+
+/**
+ * What one write states, without touching a host: the draft's new `text`, the
+ * whole mark list `replaceDraft` takes, and where the write landed.
+ *
+ * - `text` keeps every character the user wrote, moves only the one LF each of
+ *   our chips owns, and puts the new chip exactly at `options.offset`; with no
+ *   usable offset the chip is appended at the end of the draft. No blank line
+ *   and no separator is ever invented.
+ * - `marks` is in draft order. A mark whose label and payload are unchanged
+ *   travels as `{ id }`, so host, foreign and folded marks — and our own chips
+ *   that keep their number — reach the host exactly as the snapshot stated
+ *   them. Only the rewritten chip and its renumbered neighbours are restated.
+ * - `slotIds` names, for every slot in the new draft, the id the host gave that
+ *   mark in the snapshot; the inserted chip has `null`.
+ * - `targetIndex` is the absolute slot the write landed in, and `caret` the
+ *   UTF-16 position in `text` right after the new chip and its owned LF — where
+ *   typing should continue.
+ *
+ * `options.editId` rewrites that chip in place instead of inserting one and
+ * ignores `options.offset`. Returns `null` for a draft that cannot be stated,
+ * an empty reply, or an edit whose chip is no longer there.
+ */
+export function planQuoteWrite(snapshot, item, pluginId, options = {}) {
+  const draft = readSnapshot(snapshot);
+  if (!draft) return null;
+  const { text, marks, slots } = draft;
+  const editId = typeof options?.editId === "string" && options.editId !== "" ? options.editId : null;
+  const index = editId === null ? -1 : editIndex(marks, editId, pluginId);
+  if (editId !== null && index < 0) return null;
+  const send = replySendText(item);
+  if (editId === null && !send) return null;
+
+  const at = editId === null ? insertOffset(text, slots, marks, pluginId, options?.offset) : null;
+  const insertAt = editId === null ? (at === null ? text.length : at) : null;
+  const slotIndex = insertAt === null ? index : slots.filter((slot) => slot.end <= insertAt).length;
+
+  const entries = [];
+  for (let position = 0; position < marks.length; position += 1) {
+    if (insertAt !== null && position === slotIndex) {
+      entries.push({ mark: null, isNew: true, origin: -1, send });
+    }
+    entries.push({
+      mark: marks[position],
+      isNew: false,
+      origin: position,
+      send: position === index ? send : placedSend(marks[position]?.send),
+    });
+  }
+  if (insertAt !== null && slotIndex === marks.length) {
+    entries.push({ mark: null, isNew: true, origin: -1, send });
+  }
+
+  // Visual order is draft order: the labels are renumbered 1..k over every
+  // chip the draft will show, so a chip placed in the middle of the draft is
+  // never a second `引用 2`.
+  let seen = 0;
+  const emitted = entries.map((entry) => {
+    if (entry.isNew) {
+      seen += 1;
+      return { label: `引用 ${seen}`, send: entry.send };
+    }
+    const mark = entry.mark;
+    // A mark without its payload cannot be restated, so it is kept by id:
+    // losing a chip's content would be far worse than a stale label.
+    if (!isOurMark(mark, pluginId) || typeof mark?.send !== "string") return { id: mark?.id };
+    seen += 1;
+    const label = `引用 ${seen}`;
+    if (entry.origin === index) return { label, send: entry.send };
+    if (ownsId(mark, pluginId) && mark.label === label && entry.send === mark.send) return { id: mark.id };
+    return { label, send: entry.send };
+  });
+
+  const fresh = entries.find((entry) => entry.isNew) ?? null;
+  const byOrigin = new Map(entries.filter((entry) => entry.origin >= 0).map((entry) => [entry.origin, entry]));
+  let out = "";
+  let pos = 0;
+  let caret = null;
+  let pending = fresh !== null;
+
+  /** Write the new chip here; the caret ends up right after its owned LF. */
+  const writeNew = (limit) => {
+    out += text.slice(pos, limit);
+    pos = limit;
+    caret = out.length;
+    out += DRAFT_MARK;
+    if (usesDraftBreak(fresh.send)) out += "\n";
+    caret = out.length;
+    pending = false;
+  };
+
+  for (let position = 0; position < slots.length; position += 1) {
+    const slot = slots[position];
+    if (pending && insertAt <= slot.start) writeNew(Math.max(pos, insertAt));
+    out += text.slice(pos, slot.start);
+    pos = slot.end;
+    const entry = byOrigin.get(position);
+    out += DRAFT_MARK;
+    if (isOurMark(entry.mark, pluginId) && usesDraftBreak(entry.send)) out += "\n";
+    if (entry.origin === index) caret = out.length;
+    // The one LF after a placed chip of ours is the chip's, and was just
+    // restated above; everything the user authored stays verbatim.
+    if (isOurMark(entry.mark, pluginId) && usesDraftBreak(entry.mark?.send) && text[pos] === "\n") {
+      pos += 1;
+    }
+  }
+  if (pending) {
+    // No slot held the offset; the rest of the draft is still the user's.
+    writeNew(Math.max(pos, Math.min(insertAt, text.length)));
+  }
+  out += text.slice(pos);
+
+  return {
+    text: out,
+    marks: emitted,
+    slotIds: entries.map((entry) => (entry.isNew ? null : typeof entry.mark?.id === "string" ? entry.mark.id : null)),
+    targetIndex: fresh ? entries.indexOf(fresh) : index,
+    caret: caret ?? out.length,
+  };
+}
+
+/** What the host reports back for a plan: a restated chip states its owner. */
+function asHostMarks(inputs, before, pluginId) {
+  const existing = new Map((before.marks ?? []).map(mark => [mark.id, mark]));
+  return inputs.map(input => "id" in input ? existing.get(input.id) : { kind: "plugin", pluginId, ...input });
+}
+
+/**
+ * The draft a plain insert writes: one `引用 N` chip per reply, appended where
+ * no bookmark said otherwise. Kept for callers that hold no caret — the chip
+ * lands at the end of the draft, never beside an earlier chip.
+ *
+ * Returns `null` for no replies, or for a draft that cannot be restated.
  */
 export function draftWithMarks(snapshot, items, pluginId) {
   const list = Array.isArray(items) ? items.filter(Boolean) : [];
   if (list.length === 0) return null;
-  const text = typeof snapshot?.text === "string" ? snapshot.text : "";
-  const existing = Array.isArray(snapshot?.marks) ? snapshot.marks.filter(Boolean) : [];
-  const prior = renumberMarks(existing, pluginId);
-  const marks = [
-    ...prior.marks,
-    ...list.map((item, index) => ({
-      label: `引用 ${prior.count + index + 1}`,
-      send: replySendText(item),
-    })),
-  ];
-  return { text: layoutDraft(text, existing, marks, pluginId), marks };
+  let current = snapshot;
+  let plan = null;
+  for (const item of list) {
+    plan = planQuoteWrite(current, item, pluginId);
+    if (!plan) return null;
+    current = { ...(current ?? {}), text: plan.text, marks: asHostMarks(plan.marks, current, pluginId) };
+  }
+  return { text: plan.text, marks: plan.marks };
 }
 
 /**
  * The draft with one already-placed chip rewritten in place: the chip keeps its
- * position and the draft keeps its chip count, only what it sends changes —
- * and the labels are renumbered so they still match the visible order. Returns
- * `null` when the draft no longer holds that chip.
+ * slot and its payload becomes this reply, every other chip and every character
+ * of the draft stays as it was, and the labels are renumbered to the order the
+ * draft shows. Returns `null` when the draft no longer holds that chip.
  */
 export function replaceMarkDraft(snapshot, label, item, pluginId) {
-  const marks = Array.isArray(snapshot?.marks) ? snapshot.marks.filter(Boolean) : [];
-  const index = marks.findIndex((mark) => isOurMark(mark, pluginId) && mark.label === label);
-  if (index < 0) return null;
-  const text = typeof snapshot?.text === "string" ? snapshot.text : "";
-  const next = marks.map((mark, position) => {
-    if (position === index) return { label, send: replySendText(item) };
-    if (!isOurMark(mark, pluginId) || typeof mark.send !== "string") return { id: mark.id };
-    return { label: mark.label, send: placedSend(mark.send) };
+  const marks = Array.isArray(snapshot?.marks) ? snapshot.marks : [];
+  const target = marks.find((mark) => isOurMark(mark, pluginId) && mark.label === label);
+  if (!target) return null;
+  const plan = planQuoteWrite(snapshot, item, pluginId, {
+    editId: typeof target.id === "string" && target.id !== "" ? target.id : label,
   });
-  return { text: layoutDraft(text, marks, next, pluginId), marks: next };
+  return plan ? { text: plan.text, marks: plan.marks } : null;
 }
 
 /**

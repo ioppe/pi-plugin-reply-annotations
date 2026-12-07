@@ -19,6 +19,7 @@ import {
   draftChips,
   draftWithMarks,
   replySendText,
+  planQuoteWrite,
   replaceMarkDraft,
   splitReplySend,
 } from "../renderer/reply-annotations.mjs";
@@ -78,7 +79,7 @@ test("CRLF, indented code and a literal '>' inside the passage survive the block
   );
 });
 
-test("two replies become two adjacent chips after the free body, numbered in draft order", () => {
+test("two replies become two adjacent chips at the end of the draft, numbered in draft order", () => {
   const draft = draftWithMarks(
     { text: "my own question", marks: [] },
     [
@@ -87,7 +88,9 @@ test("two replies become two adjacent chips after the free body, numbered in dra
     ],
     PLUGIN,
   );
-  assert.equal(draft.text, `my own question\n\n${DRAFT_MARK}\n${DRAFT_MARK}\n`);
+  // No bookmark: the chips land at the end of what the user wrote, and no
+  // blank line or separator is invented in front of them.
+  assert.equal(draft.text, `my own question${DRAFT_MARK}\n${DRAFT_MARK}\n`);
   assert.deepEqual(
     draft.marks.map((mark) => mark.label),
     ["引用 1", "引用 2"],
@@ -96,26 +99,31 @@ test("two replies become two adjacent chips after the free body, numbered in dra
   assert.equal(draft.marks[1].send, "> Second passage\n\nsecond answer\n");
 });
 
-test("a new chip lands beside the existing chips and other marks travel by id", () => {
-  const next = draftWithMarks(
-    {
-      text: `keep ${DRAFT_MARK}${DRAFT_MARK}${DRAFT_MARK} this`,
-      marks: [
-        { kind: "host", id: "host-file-1", label: "notes.md" },
-        { kind: "plugin", pluginId: "other.plugin", id: "host-plugin-2" },
-        chipMark("引用 4", "> old passage\n\nold answer\n\n"),
-      ],
-    },
-    [{ excerpt: "new passage", comment: "new answer" }],
-    PLUGIN,
-  );
-  assert.equal(next.text, `keep ${DRAFT_MARK}${DRAFT_MARK}${DRAFT_MARK}\n${DRAFT_MARK}\n this`);
-  assert.deepEqual(next.marks, [
+test("with no bookmark the chip is appended at the end, never beside an earlier chip", () => {
+  const snapshot = {
+    text: `keep ${DRAFT_MARK}${DRAFT_MARK}${DRAFT_MARK} this`,
+    marks: [
+      { kind: "host", id: "host-file-1", label: "notes.md" },
+      { kind: "plugin", pluginId: "other.plugin", id: "host-plugin-2" },
+      chipMark("引用 4", "> old passage\n\nold answer\n\n"),
+    ],
+  };
+  const plan = planQuoteWrite(snapshot, { excerpt: "new passage", comment: "new answer" }, PLUGIN);
+  assert.equal(plan.text, `keep ${DRAFT_MARK}${DRAFT_MARK}${DRAFT_MARK}\n this${DRAFT_MARK}\n`);
+  assert.deepEqual(plan.marks, [
     { id: "host-file-1" },
     { id: "host-plugin-2" },
     { label: "引用 1", send: "> old passage\n\nold answer\n" },
     { label: "引用 2", send: "> new passage\n\nnew answer\n" },
   ]);
+  // The ids the host gave the earlier slots survive; the new chip has none yet.
+  assert.deepEqual(plan.slotIds, ["host-file-1", "host-plugin-2", null, null]);
+  assert.equal(plan.targetIndex, 3);
+  assert.equal(plan.caret, plan.text.length);
+  assert.deepEqual(draftWithMarks(snapshot, [{ excerpt: "new passage", comment: "new answer" }], PLUGIN), {
+    text: plan.text,
+    marks: plan.marks,
+  });
 });
 
 test("the right chip is rewritten in place and reads back by label", () => {
@@ -292,7 +300,9 @@ test("editing and adding preserve the structural break and all user whitespace",
   for (const userGap of ["", "\n", " \t\r\n"]) {
     const before = asSnapshot({ ...one, text: one.text + userGap + body });
     const two = draftWithMarks(before, [second], PLUGIN);
-    assert.equal(two.text, `${DRAFT_MARK}\n${DRAFT_MARK}\n${userGap}${body}`);
+    // The second chip is appended after the user's own text, not beside the
+    // first chip: a write without a bookmark never moves text the user wrote.
+    assert.equal(two.text, `${DRAFT_MARK}\n${userGap}${body}${DRAFT_MARK}\n`);
     const edited = replaceMarkDraft(asSnapshot(two), "引用 2", second, PLUGIN);
     assert.equal(edited.text, two.text);
     assert.deepEqual(edited.marks.map(m => splitReplySend(m.send)), [first, second]);
@@ -310,13 +320,105 @@ test("upgrading an old mark moves exactly one LF, not any authored whitespace", 
   const next = draftWithMarks(before, [{ excerpt: "new", comment: "fresh" }], PLUGIN);
   assert.deepEqual(next.marks[0], { id: "foreign" });
   assert.equal(next.marks[1].send, "> quote\n\nanswer  with  spaces\n");
-  assert.equal(next.text, `${DRAFT_MARK}\n  before ${DRAFT_MARK}\n${DRAFT_MARK}\n\n\n    body`);
+  assert.equal(next.text, `${DRAFT_MARK}\n  before ${DRAFT_MARK}\n\n\n    body${DRAFT_MARK}\n`);
 });
 
+// A caret the user left in the middle of the draft is where the chip goes, and
+// the marks that already had an id keep it: only what the write changed is
+// restated, so a host, foreign or folded mark reaches the host untouched.
+test("a chip lands at the bookmark, renumbers in visual order and keeps untouched ids", () => {
+  const snapshot = {
+    generation: 4,
+    text: `alpha ${DRAFT_MARK}\n beta ${DRAFT_MARK}\n gamma`,
+    marks: [
+      { kind: "plugin", pluginId: PLUGIN, id: "own-1", label: "引用 1", send: "> a\n\nfirst\n" },
+      { kind: "plugin", pluginId: PLUGIN, id: "own-2", label: "引用 2", send: "> b\n\nsecond\n" },
+    ],
+  };
+  const plan = planQuoteWrite(snapshot, { excerpt: "mid", comment: "middle" }, PLUGIN, { offset: 6 });
+  assert.equal(plan.text, `alpha ${DRAFT_MARK}\n${DRAFT_MARK}\n beta ${DRAFT_MARK}\n gamma`);
+  assert.deepEqual(plan.marks, [
+    { label: "引用 1", send: "> mid\n\nmiddle\n" },
+    // Its number changed, so it is restated — an id cannot carry a new label.
+    { label: "引用 2", send: "> a\n\nfirst\n" },
+    { label: "引用 3", send: "> b\n\nsecond\n" },
+  ]);
+  assert.deepEqual(plan.slotIds, [null, "own-1", "own-2"]);
+  assert.equal(plan.targetIndex, 0);
+  // Right after the new chip and the LF it owns, before the user's own text.
+  assert.equal(plan.caret, 8);
+
+  // Appending leaves both chips untouched: same label, payload and id.
+  const appended = planQuoteWrite(snapshot, { excerpt: "tail", comment: "last" }, PLUGIN);
+  assert.deepEqual(appended.marks, [
+    { id: "own-1" },
+    { id: "own-2" },
+    { label: "引用 3", send: "> tail\n\nlast\n" },
+  ]);
+  assert.deepEqual(appended.slotIds, ["own-1", "own-2", null]);
+  assert.equal(appended.targetIndex, 2);
+  assert.equal(appended.caret, appended.text.length);
+});
+
+test("a caret right after a chip is read past its own LF, and never splits a surrogate", () => {
+  const snapshot = {
+    text: `alpha ${DRAFT_MARK}\n beta`,
+    marks: [{ kind: "plugin", pluginId: PLUGIN, id: "own-1", label: "引用 1", send: "> a\n\nfirst\n" }],
+  };
+  // Offset 7 is the chip's own hidden LF; the write belongs after it, and the
+  // text the user typed past it stays exactly where it was.
+  const plan = planQuoteWrite(snapshot, { excerpt: "z", comment: "zz" }, PLUGIN, { offset: 7 });
+  assert.equal(plan.text, `alpha ${DRAFT_MARK}\n${DRAFT_MARK}\n beta`);
+  assert.equal(plan.caret, 10);
+  // An offset that would split a surrogate pair moves in front of the pair.
+  const emoji = planQuoteWrite({ text: "a😀b", marks: [] }, { excerpt: "q", comment: "c" }, PLUGIN, { offset: 2 });
+  assert.equal(emoji.text, `a${DRAFT_MARK}\n😀b`);
+  assert.equal(emoji.caret, 3);
+  // A stale or impossible bookmark appends instead of guessing.
+  for (const offset of [undefined, -1, 99, 1.5, Number.NaN]) {
+    assert.equal(
+      planQuoteWrite({ text: "tail", marks: [] }, { excerpt: "", comment: "only" }, PLUGIN, { offset }).text,
+      `tail${DRAFT_MARK}`,
+      String(offset),
+    );
+  }
+});
+
+test("an edit rewrites its own chip by id and leaves every neighbour by id", () => {
+  const snapshot = {
+    text: `one ${DRAFT_MARK}\n two ${DRAFT_MARK}\n`,
+    marks: [
+      { kind: "plugin", pluginId: PLUGIN, id: "own-1", label: "引用 1", send: "> a\n\nfirst\n" },
+      { kind: "host", id: "host-1", label: "notes.md" },
+    ],
+  };
+  const plan = planQuoteWrite(snapshot, { excerpt: "a2", comment: "second" }, PLUGIN, { editId: "own-1" });
+  assert.equal(plan.text, snapshot.text);
+  assert.deepEqual(plan.marks, [{ label: "引用 1", send: "> a2\n\nsecond\n" }, { id: "host-1" }]);
+  assert.deepEqual(plan.slotIds, ["own-1", "host-1"]);
+  assert.equal(plan.targetIndex, 0);
+  // A chip that is gone, another plugin's chip and a malformed draft are nulls.
+  assert.equal(planQuoteWrite(snapshot, { excerpt: "x", comment: "y" }, PLUGIN, { editId: "gone" }), null);
+  assert.equal(planQuoteWrite(snapshot, { excerpt: "x", comment: "y" }, PLUGIN, { editId: "host-1" }), null);
+  assert.equal(planQuoteWrite({ text: DRAFT_MARK, marks: [] }, { excerpt: "x", comment: "y" }, PLUGIN), null);
+  assert.equal(planQuoteWrite(null, { excerpt: "x", comment: "y" }, PLUGIN), null);
+  assert.equal(planQuoteWrite({ text: "", marks: [] }, { excerpt: " ", comment: " " }, PLUGIN), null);
+});
 // This release runs on the stock host: do not write experimental mark fields.
 test("stock hosts receive only the public draft mark fields on insert and edit", () => {
   const placed = draftWithMarks({ text: "", marks: [] }, [{ excerpt: "原文", comment: "初稿" }], PLUGIN);
   const edited = replaceMarkDraft(asSnapshot(placed), "引用 1", { excerpt: "原文", comment: "定稿" }, PLUGIN);
   assert.deepEqual(placed.marks, [{ label: "引用 1", send: "> 原文\n\n初稿\n" }]);
   assert.deepEqual(edited.marks, [{ label: "引用 1", send: "> 原文\n\n定稿\n" }]);
+});
+
+
+test("batch insertion preserves existing IDs and the authored break of a foreign mark", () => {
+  const held = { ...chipMark("引用 1", chipSend("old", "a")), id: "kept" };
+  const foreign = { kind: "plugin", pluginId: "other", id: "foreign", label: "outside", send: chipSend("foreign", "b") };
+  const draft = { text: `1.${DRAFT_MARK}\n2.${DRAFT_MARK}\n3.`, marks: [held,foreign] };
+  const result = draftWithMarks(draft,[{excerpt:"new",comment:"c"},{excerpt:"also",comment:"d"}],PLUGIN);
+  assert.equal(result.text, draft.text+DRAFT_MARK+"\n"+DRAFT_MARK+"\n");
+  assert.deepEqual(result.marks,[{ id: "kept" }, { id: "foreign" },
+    { label:"引用 2",send:chipSend("new","c") },{label:"引用 3",send:chipSend("also","d")}]);
 });

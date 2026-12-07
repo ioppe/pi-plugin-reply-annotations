@@ -14,14 +14,22 @@ your answer.
 2. Click it, write the answer, and **插入到输入框** places it — one step. The
    passage sits under a `引用` label as an editable field, so you can select,
    copy or rewrite it before it is placed; the answer field grows with its text.
-3. Repeat for another passage. Each reply becomes its own chip:
+3. Set the caret in the composer before selecting a passage. Each chip is
+   inserted at that position, including the first one. With no saved caret,
+   placement starts at the end of the draft. After insertion, continue typing
+   immediately after the new chip. For example:
 
    ```
-   your draft        [引用 1] [引用 2]
+   1. [引用 1]
+   2. supporting text
+   3. [引用 2]
    ```
 
-4. Click a placed chip to read what it carries, and **编辑** to rewrite that
-   chip in place (same label, same position).
+4. Each newly quoted passage also gets a clickable **引用 N** next to its
+   source in the conversation. Click it to edit that reply, or click the
+   composer chip and choose **编辑**. Saving from either place updates the
+   same draft chip in place. Source buttons follow the active unsent draft
+   while the plugin is loaded. Removing or sending a chip clears its marker.
 
 Nothing is sent by the plugin. The chips are draft content; you still press
 Send.

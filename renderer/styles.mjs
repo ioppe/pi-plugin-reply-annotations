@@ -344,4 +344,44 @@ export const REPLY_STYLES = `
   font-size: var(--text-xs, 12px);
 }
 
+/* A source mark: the small [引用 N] chip a placed reply leaves beside the end of
+   the passage it quotes. It lives in its own layer, not in the message row, so
+   the transcript's markup and the text selection are untouched.
+
+   Both the layer and the chip are fixed to the viewport. The layer takes no
+   pointer, and the chip turns the pointer back on for itself — the plugin's
+   root layer above it is transparent to the pointer on purpose, and a chip
+   there would otherwise be unclickable. The chip stays below the Reply button
+   (z-index 0 here, drawn later in the tree) and below this plugin's own
+   dialog and peek panel, which use 1 and 2. */
+.ra-marks {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* The host paints .composer-chip[data-plugin-mark]. The plugin owns the
+   anchor position and the focus indication of its edit button. */
+.ra-mark {
+  position: fixed;
+  pointer-events: auto;
+  appearance: none;
+  border: 0;
+  font-family: inherit;
+  font-weight: inherit;
+  cursor: pointer;
+}
+
+.ra-mark:focus-visible {
+  outline: 2px solid var(--ds-focus, #f2f2f2);
+  outline-offset: 1px;
+}
+
+/* A chip placed to the left of the passage end hangs from its right edge, which
+   is the point source-anchor.mjs computed. */
+.ra-mark-left {
+  transform: translateX(-100%);
+}
+
 `;

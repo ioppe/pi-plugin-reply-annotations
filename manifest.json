@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "ioppe.reply-annotations",
   "name": "Reply Annotations",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Quote any passage of a message and answer it as a 引用 chip in the composer.",
   "i18n": {
     "en": {

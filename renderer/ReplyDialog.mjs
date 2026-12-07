@@ -22,7 +22,6 @@
  */
 import { createElement as h, useEffect, useRef, useState } from "react";
 import { MathQuote, looksLikeMath } from "./QuoteMath.mjs";
-import { draftWithMarks, replaceMarkDraft } from "./reply-annotations.mjs";
 /** The largest a field grows before it scrolls on its own, in px. */
 function growCap(fraction) {
   const height = globalThis.window?.innerHeight ?? 800;
@@ -124,12 +123,13 @@ function QuoteBlock({ value, onChange }) {
   );
 }
 
-export function ReplyDialog({ excerpt, answer: initialAnswer, editing, pi, onClose }) {
+export function ReplyDialog({ excerpt, answer: initialAnswer, editing, onPlace, onClose }) {
   /** The passage as it will be placed; the user may rewrite it. */
   const [quote, setQuote] = useState(excerpt);
   const [answer, setAnswer] = useState(initialAnswer ?? "");
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const placing = useRef(false);
   const field = useAutoGrow(answer, answerCap);
 
   useEffect(() => {
@@ -138,38 +138,24 @@ export function ReplyDialog({ excerpt, answer: initialAnswer, editing, pi, onClo
 
   /** The one action: place this reply as a chip in the composer. */
   const place = async () => {
-    if (!answer.trim() || busy) {
-      setError(answer.trim() ? null : "先写下这条回复。");
+    if (placing.current) return;
+    if (!answer.trim()) {
+      setError("先写下这条回复。");
       return;
     }
     if (!quote.trim()) {
       setError("引用的内容不能为空。");
       return;
     }
+    placing.current = true;
     setBusy(true);
     try {
-      const item = { excerpt: quote, comment: answer };
-      // The chip goes where the user's own draft already is: read it first, then
-      // replace it with the same text plus one `引用 N` chip — or, when editing,
-      // with the same chips where that one carries the rewritten text.
-      const snapshot = await pi.dispatch("composer.readDraft", {});
-      const pluginId = pi.plugin?.id;
-      const next = editing
-        ? replaceMarkDraft(snapshot, editing.label, item, pluginId)
-        : draftWithMarks(snapshot, [item], pluginId);
-      if (!next) {
-        setError("这枚引用已经不在输入框里了，重新选一段吧。");
-        return;
-      }
-      await pi.dispatch("composer.replaceDraft", {
-        expectedGeneration: snapshot.generation,
-        text: next.text,
-        marks: next.marks,
-      });
+      await onPlace({ excerpt: quote, comment: answer });
       onClose();
     } catch (failure) {
       setError(`写入输入框失败：${failure?.message ?? failure}`);
     } finally {
+      placing.current = false;
       setBusy(false);
     }
   };
